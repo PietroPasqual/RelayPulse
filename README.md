@@ -1,0 +1,48 @@
+# RelayPulse
+
+Multi-tenant uptime monitoring and check execution API (Rust, axum, sqlx, Postgres 16).
+
+## Environment variables
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `DATABASE_URL` | yes | | Postgres connection string of the application's login role |
+| `BIND_ADDR` | no | `0.0.0.0:8080` | HTTP server listen address |
+| `JWT_AUDIENCE` | yes | | Expected `aud` claim on bearer JWTs |
+| `JWT_JWKS_URL` | yes | | HTTPS URL of the identity provider's JWKS |
+| `MONITOR_HEADERS_KEY` | yes | | Base64-encoded 32-byte AES-256-GCM key for encrypting monitor custom headers at rest |
+| `SCHEDULER_ENABLED` | no | `true` | Enable (`true`/`1`) or disable the in-process check scheduler |
+| `SCHEDULER_TICK_SECS` | no | `10` | Scheduler tick interval in seconds (minimum 1) |
+| `CHECK_CONCURRENCY` | no | `50` | Maximum concurrent in-flight monitor checks (minimum 1) |
+| `ALLOW_PRIVATE_TARGETS` | no | `false` | Permit private/loopback SSRF targets when `true`/`1` (dev/testing only) |
+| `JWKS_REFRESH_SECS` | no | `600` | Background JWKS refresh interval in seconds (minimum 60) |
+| `RUST_LOG` | no | `info` | `tracing` log filter |
+
+## Database setup
+
+Start Postgres and run migrations:
+
+```sh
+docker compose up -d postgres
+export DATABASE_URL=postgres://relaypulse:relaypulse@localhost:5433/relaypulse
+sqlx migrate run --source migrations
+```
+
+### Role grants
+
+Tenant-scoped queries run under `relaypulse_app` (subject to Row Level Security), and background scheduler queries run under `relaypulse_worker` (cross-tenant). If the application connects as a login role different from the migrator role, grant both roles explicitly:
+
+```sh
+psql "$MIGRATOR_URL" -c 'GRANT relaypulse_app TO <login>;'
+psql "$MIGRATOR_URL" -c 'GRANT relaypulse_worker TO <login>;'
+```
+
+At startup, `db::self_check` verifies that migrations are applied and that the login role can `SET LOCAL ROLE` to both `relaypulse_app` and `relaypulse_worker`.
+
+## Tests
+
+```sh
+export DATABASE_URL=postgres://relaypulse:relaypulse@localhost:5433/relaypulse
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```

@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use axum::{body::Body, http::{header, Request, StatusCode}};
 use http_body_util::BodyExt;
-use relaypulse_api::{app, AppState, JwtConfig};
+use relaypulse_api::{app, AppState, HeaderCipher, JwtConfig, SsrfPolicy, SystemResolver};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
@@ -8,7 +10,16 @@ fn state() -> AppState {
     let db = PgPoolOptions::new()
         .connect_lazy("postgres://relaypulse@localhost:5433/relaypulse")
         .expect("lazy pool");
-    AppState { db, jwt: JwtConfig::new("relaypulse".to_string()) }
+    let header_cipher = Arc::new(
+        HeaderCipher::from_base64("QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=").unwrap(),
+    );
+    AppState {
+        db,
+        jwt: JwtConfig::new("relaypulse".to_string()),
+        header_cipher,
+        ssrf: SsrfPolicy::strict(),
+        resolver: Arc::new(SystemResolver),
+    }
 }
 
 #[tokio::test]

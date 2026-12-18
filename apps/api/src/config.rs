@@ -8,8 +8,12 @@ use std::{
 
 use jsonwebtoken::jwk::JwkSet;
 
+use crate::crypto::HeaderCipher;
+
 const DEFAULT_JWKS_REFRESH_SECS: u64 = 600;
 const MIN_JWKS_REFRESH_SECS: u64 = 60;
+const DEFAULT_SCHEDULER_TICK_SECS: u64 = 10;
+const DEFAULT_CHECK_CONCURRENCY: usize = 50;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -19,10 +23,20 @@ pub struct Config {
     pub bind_addr: SocketAddr,
     /// Background JWKS refresh interval (`JWKS_REFRESH_SECS`, default 600, minimum 60).
     pub jwks_refresh: Duration,
+    /// AES-256-GCM key for encrypting monitor custom headers (`MONITOR_HEADERS_KEY`).
+    pub monitor_headers_key: HeaderCipher,
+    /// Whether SSRF guard permits private/loopback targets (`ALLOW_PRIVATE_TARGETS`, default false).
+    pub allow_private_targets: bool,
+    /// Whether the background check scheduler runs in-process (`SCHEDULER_ENABLED`, default true).
+    pub scheduler_enabled: bool,
+    /// Scheduler tick interval in seconds (`SCHEDULER_TICK_SECS`, default 10).
+    pub scheduler_tick_secs: u64,
+    /// Maximum concurrent in-flight monitor checks (`CHECK_CONCURRENCY`, default 50).
+    pub check_concurrency: usize,
 }
 
 impl Config {
-    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`.
+    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_TICK_SECS`, `CHECK_CONCURRENCY`.
     pub fn from_env() -> Result<Self, String> {
         fn var(name: &str) -> Result<String, String> {
             std::env::var(name).map_err(|_| format!("missing env var {name}"))
@@ -35,6 +49,33 @@ impl Config {
                 .map_err(|e| format!("invalid JWKS_REFRESH_SECS {v:?}: {e}"))?,
             Err(_) => DEFAULT_JWKS_REFRESH_SECS,
         };
+        let raw_key = var("MONITOR_HEADERS_KEY")?;
+        let monitor_headers_key = HeaderCipher::from_base64(&raw_key)
+            .map_err(|e| format!("invalid MONITOR_HEADERS_KEY: {e}"))?;
+        let allow_private_targets = match std::env::var("ALLOW_PRIVATE_TARGETS") {
+            Ok(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"),
+            Err(_) => false,
+        };
+        let scheduler_enabled = match std::env::var("SCHEDULER_ENABLED") {
+            Ok(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"),
+            Err(_) => true,
+        };
+        let scheduler_tick_secs = match std::env::var("SCHEDULER_TICK_SECS") {
+            Ok(v) => v
+                .trim()
+                .parse::<u64>()
+                .map_err(|e| format!("invalid SCHEDULER_TICK_SECS {v:?}: {e}"))?
+                .max(1),
+            Err(_) => DEFAULT_SCHEDULER_TICK_SECS,
+        };
+        let check_concurrency = match std::env::var("CHECK_CONCURRENCY") {
+            Ok(v) => v
+                .trim()
+                .parse::<usize>()
+                .map_err(|e| format!("invalid CHECK_CONCURRENCY {v:?}: {e}"))?
+                .max(1),
+            Err(_) => DEFAULT_CHECK_CONCURRENCY,
+        };
         Ok(Self {
             jwks_refresh: Duration::from_secs(refresh.max(MIN_JWKS_REFRESH_SECS)),
             database_url: var("DATABASE_URL")?,
@@ -43,6 +84,11 @@ impl Config {
             bind_addr: bind
                 .parse()
                 .map_err(|e| format!("invalid BIND_ADDR {bind:?}: {e}"))?,
+            monitor_headers_key,
+            allow_private_targets,
+            scheduler_enabled,
+            scheduler_tick_secs,
+            check_concurrency,
         })
     }
 }
