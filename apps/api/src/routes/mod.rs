@@ -1,3 +1,4 @@
+pub mod deliveries;
 pub mod incidents;
 pub mod members;
 pub mod monitors;
@@ -17,4 +18,5 @@ pub fn router() -> Router<AppState> {
         .merge(incidents::router())
         .merge(public_status::router())
         .merge(webhooks::router())
+        .merge(deliveries::router())
 }
