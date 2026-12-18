@@ -449,6 +449,30 @@ pre,
   background: rgba(255, 255, 255, 0.02);
 }
 
+.cell-truncate {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1360px) {
+  .table th,
+  .table td {
+    padding: 8px 10px;
+  }
+}
+
+@media (max-width: 768px) {
+  .hide-mobile {
+    display: none;
+  }
+
+  .cell-truncate {
+    max-width: 140px;
+  }
+}
+
 .alert-error {
   padding: 12px 14px;
   border-radius: var(--radius-md);

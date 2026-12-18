@@ -1176,6 +1176,7 @@ export class DemoApiClient {
 
   async getPublicStatus(slug: string): Promise<PublicStatusView> {
     const publicMonitors = this.monitors.filter((m) => m.is_public);
+    const publicMonitorIds = new Set(publicMonitors.map((m) => m.id));
     const hasDown = publicMonitors.some((m) => m.status === 'down');
     const hasDeg = publicMonitors.some((m) => m.status === 'degraded');
     const overall_status = hasDown
@@ -1211,7 +1212,9 @@ export class DemoApiClient {
         }),
       })),
       incidents: this.incidents
-        .filter((i) => i.updates.some((u) => u.is_public))
+        .filter(
+          (i) => publicMonitorIds.has(i.monitor_id) && i.updates.some((u) => u.is_public),
+        )
         .map((i) => ({
           id: i.id,
           monitor_id: i.monitor_id,

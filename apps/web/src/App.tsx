@@ -19,6 +19,10 @@ function isGitHubPagesHost(): boolean {
   );
 }
 
+function isLocalhostUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url.trim());
+}
+
 const DEFAULT_SETTINGS: ConnectionSettings = {
   baseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080',
   token: '',
@@ -31,13 +35,16 @@ function loadSettings(): ConnectionSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<ConnectionSettings>;
-    return {
-      baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : DEFAULT_SETTINGS.baseUrl,
-      token: typeof parsed.token === 'string' ? parsed.token : '',
-      orgId: typeof parsed.orgId === 'string' ? parsed.orgId : '',
-      demoMode:
-        typeof parsed.demoMode === 'boolean' ? parsed.demoMode : DEFAULT_SETTINGS.demoMode,
-    };
+    const baseUrl =
+      typeof parsed.baseUrl === 'string' ? parsed.baseUrl : DEFAULT_SETTINGS.baseUrl;
+    const token = typeof parsed.token === 'string' ? parsed.token : '';
+    const orgId = typeof parsed.orgId === 'string' ? parsed.orgId : '';
+    let demoMode =
+      typeof parsed.demoMode === 'boolean' ? parsed.demoMode : DEFAULT_SETTINGS.demoMode;
+    if (isGitHubPagesHost() && !demoMode && !token.trim() && isLocalhostUrl(baseUrl)) {
+      demoMode = true;
+    }
+    return { baseUrl, token, orgId, demoMode };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -70,6 +77,17 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>(initialSlug ? 'status' : 'monitors');
   const [statusSlug, setStatusSlug] = useState<string>(initialSlug ?? 'acme');
   const [settings, setSettings] = useState<ConnectionSettings>(loadSettings);
+
+  useEffect(() => {
+    if (activeTab === 'status' && statusSlug.trim()) {
+      const targetHash = `#/status/${encodeURIComponent(statusSlug.trim())}`;
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, '', targetHash);
+      }
+    } else if (window.location.hash.startsWith('#/status/')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }, [activeTab, statusSlug]);
 
   useEffect(() => {
     try {

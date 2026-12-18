@@ -441,9 +441,9 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                 <thead>
                   <tr>
                     <th>Name</th>
-                    <th>Endpoint</th>
-                    <th>Env</th>
-                    <th>Interval</th>
+                    <th className="hide-mobile">Endpoint</th>
+                    <th className="hide-mobile">Env</th>
+                    <th className="hide-mobile">Interval</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -456,13 +456,17 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                         <td>
                           <strong>{m.name}</strong>
                         </td>
-                        <td className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        <td
+                          className="mono hide-mobile cell-truncate"
+                          title={`${m.method} ${m.url}`}
+                          style={{ fontSize: 12, color: 'var(--text-secondary)' }}
+                        >
                           <span>{m.method}</span> {m.url}
                         </td>
-                        <td>
+                        <td className="hide-mobile">
                           <span className="badge badge-zinc">{m.environment}</span>
                         </td>
-                        <td className="mono">{m.interval_sec}s</td>
+                        <td className="mono hide-mobile">{m.interval_sec}s</td>
                         <td>
                           <span className={`badge ${statusBadgeClass(m.status)}`}>{m.status}</span>
                         </td>

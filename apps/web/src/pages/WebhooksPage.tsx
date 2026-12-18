@@ -464,10 +464,10 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                   <thead>
                     <tr>
                       <th>Endpoint</th>
-                      <th>Env</th>
+                      <th className="hide-mobile">Env</th>
                       <th>Status</th>
-                      <th>Subscribed Events</th>
-                      <th>DLQ</th>
+                      <th className="hide-mobile">Subscribed Events</th>
+                      <th className="hide-mobile">DLQ</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -476,10 +476,10 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                       const canEnable = ep.status === 'paused' || ep.status === 'auto_disabled';
                       return (
                         <tr key={ep.id}>
-                          <td>
+                          <td className="cell-truncate" title={ep.url}>
                             <code className="mono">{ep.url}</code>
                           </td>
-                          <td>
+                          <td className="hide-mobile">
                             <code className="mono">{ep.environment}</code>
                           </td>
                           <td>
@@ -487,7 +487,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                               {ep.status}
                             </span>
                           </td>
-                          <td>
+                          <td className="hide-mobile">
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                               {ep.subscribed_events.map((evt) => (
                                 <span key={evt} className="badge badge-zinc">
@@ -496,7 +496,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                               ))}
                             </div>
                           </td>
-                          <td className="mono">{ep.consecutive_dlq_count}</td>
+                          <td className="mono hide-mobile">{ep.consecutive_dlq_count}</td>
                           <td>
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                               <button
@@ -635,9 +635,9 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                           <tr>
                             <th>Status</th>
                             <th>Event</th>
-                            <th>Attempts</th>
-                            <th>HTTP</th>
-                            <th>Latency</th>
+                            <th className="hide-mobile">Attempts</th>
+                            <th className="hide-mobile">HTTP</th>
+                            <th className="hide-mobile">Latency</th>
                             <th></th>
                           </tr>
                         </thead>
@@ -664,15 +664,16 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                                     {del.event_type}
                                   </div>
                                   <div
-                                    className="mono"
+                                    className="mono cell-truncate"
+                                    title={del.endpoint_url}
                                     style={{ fontSize: 11, color: 'var(--text-muted)' }}
                                   >
                                     {del.endpoint_url}
                                   </div>
                                 </td>
-                                <td className="mono">{del.attempt_count}</td>
-                                <td className="mono">{del.last_http_status ?? '—'}</td>
-                                <td className="mono">{formatMs(del.last_latency_ms)}</td>
+                                <td className="mono hide-mobile">{del.attempt_count}</td>
+                                <td className="mono hide-mobile">{del.last_http_status ?? '—'}</td>
+                                <td className="mono hide-mobile">{formatMs(del.last_latency_ms)}</td>
                                 <td>
                                   <button
                                     type="button"

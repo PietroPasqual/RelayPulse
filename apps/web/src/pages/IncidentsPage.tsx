@@ -72,6 +72,19 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
   const [isPublic, setIsPublic] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const monitorsQuery = useQuery({
+    queryKey: ['monitors', 'lookup'],
+    queryFn: () =>
+      typeof client.getMonitors === 'function'
+        ? client.getMonitors()
+        : Promise.resolve({ items: [], next_cursor: null }),
+    enabled: isConfigured,
+  });
+
+  const monitorNames = new Map(
+    (monitorsQuery.data?.items ?? []).map((m) => [m.id, m.name]),
+  );
+
   const incidentsQuery = useQuery({
     queryKey: ['incidents', statusFilter],
     queryFn: () =>
@@ -197,38 +210,44 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
                       <tr>
                         <th>Monitor</th>
                         <th>Status</th>
-                        <th>Severity</th>
-                        <th>Root Cause</th>
-                        <th>Opened</th>
-                        <th>MTTR</th>
+                        <th className="hide-mobile">Severity</th>
+                        <th className="hide-mobile">Root Cause</th>
+                        <th className="hide-mobile">Opened</th>
+                        <th className="hide-mobile">MTTR</th>
                         <th></th>
                       </tr>
                     </thead>
                     <tbody>
                       {incidents.map((inc) => {
                         const isSelected = inc.id === selectedIncidentId;
+                        const monitorLabel =
+                          monitorNames.get(inc.monitor_id) ?? inc.monitor_id;
                         return (
                           <tr key={inc.id} className={isSelected ? 'row-selected' : undefined}>
-                            <td className="mono" style={{ fontSize: 12 }}>
-                              {inc.monitor_id}
+                            <td title={inc.monitor_id} style={{ fontWeight: 500 }}>
+                              {monitorLabel}
                             </td>
                             <td>
                               <span className={`badge ${incidentStatusBadge(inc.status)}`}>
                                 {inc.status}
                               </span>
                             </td>
-                            <td>
+                            <td className="hide-mobile">
                               <span className={`badge ${severityBadge(inc.severity)}`}>
                                 {inc.severity}
                               </span>
                             </td>
-                            <td style={{ color: 'var(--text-secondary)' }}>
+                            <td
+                              className="hide-mobile cell-truncate"
+                              title={inc.root_cause ?? undefined}
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
                               {inc.root_cause ?? '—'}
                             </td>
-                            <td className="mono" style={{ fontSize: 11.5 }}>
+                            <td className="mono hide-mobile" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>
                               {formatTimestamp(inc.opened_at)}
                             </td>
-                            <td className="mono" style={{ fontSize: 12 }}>
+                            <td className="mono hide-mobile" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
                               {formatDuration(inc.mttr_seconds)}
                             </td>
                             <td>
