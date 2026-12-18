@@ -9,7 +9,9 @@ pub mod monitor_input;
 pub mod monitor_state;
 pub mod rbac;
 pub mod routes;
+pub mod scheduler;
 pub mod ssrf;
+pub mod transitions;
 
 use std::sync::Arc;
 
