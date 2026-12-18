@@ -73,8 +73,13 @@ CREATE POLICY organizations_select ON organizations FOR SELECT
     USING (EXISTS (SELECT 1 FROM organization_members m WHERE m.organization_id = organizations.id));
 CREATE POLICY organizations_insert ON organizations FOR INSERT
     WITH CHECK (true);
+-- Writes are keyed on app.org_id (mandatory): the membership arm alone would let a
+-- caller with memberships in several orgs modify/delete ALL of them from a
+-- request scoped to one, because members_select exposes their own rows everywhere.
 CREATE POLICY organizations_update ON organizations FOR UPDATE
-    USING (EXISTS (SELECT 1 FROM organization_members m WHERE m.organization_id = organizations.id))
-    WITH CHECK (EXISTS (SELECT 1 FROM organization_members m WHERE m.organization_id = organizations.id));
+    USING (id = nullif(current_setting('app.org_id', true), '')::uuid
+           AND EXISTS (SELECT 1 FROM organization_members m WHERE m.organization_id = organizations.id))
+    WITH CHECK (id = nullif(current_setting('app.org_id', true), '')::uuid);
 CREATE POLICY organizations_delete ON organizations FOR DELETE
-    USING (EXISTS (SELECT 1 FROM organization_members m WHERE m.organization_id = organizations.id));
+    USING (id = nullif(current_setting('app.org_id', true), '')::uuid
+           AND EXISTS (SELECT 1 FROM organization_members m WHERE m.organization_id = organizations.id));

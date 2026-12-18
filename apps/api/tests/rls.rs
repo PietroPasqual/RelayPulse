@@ -104,12 +104,26 @@ async fn org_a_context_cannot_select_org_b_rows_even_with_unfiltered_query(pool:
     let orgs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM organizations").fetch_all(&mut *tx).await.unwrap();
     assert_eq!(orgs, vec![s.org_a]);
 
-    // Writes cannot reach org B either: 0 rows affected.
-    let upd = sqlx::query("UPDATE organization_members SET role = 'viewer'").execute(&mut *tx).await;
-    // Only org A's (sole owner) row is touched; the last-owner trigger may reject it.
-    if let Ok(r) = upd {
-        assert!(r.rows_affected() <= 1);
-    }
+    // Writes cannot reach org B either: exactly org A's single row is touched.
+    let upd = sqlx::query("UPDATE organization_members SET invited_by = $1")
+        .bind(s.user_b)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(upd.rows_affected(), 1);
+    let upd_b = sqlx::query("UPDATE organization_members SET invited_by = $1 WHERE organization_id = $2")
+        .bind(s.user_a)
+        .bind(s.org_b)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(upd_b.rows_affected(), 0);
+    let del_b = sqlx::query("DELETE FROM organization_members WHERE organization_id = $1")
+        .bind(s.org_b)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(del_b.rows_affected(), 0);
     tx.rollback().await.unwrap();
     let role_b: String = sqlx::query_scalar("SELECT role FROM organization_members WHERE organization_id = $1")
         .bind(s.org_b)
@@ -288,4 +302,81 @@ async fn user_context_lists_only_own_memberships_and_orgs(pool: PgPool) {
     let members: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM organization_members").fetch_all(&mut *tx).await.unwrap();
     assert_eq!(members, vec![s.user_a]);
     assert_ne!(s.user_b, s.user_a);
+}
+
+/// A user who belongs to BOTH orgs, acting in org A's context, must not be able
+/// to touch org B (the user_id arm of members_select exposes both memberships).
+#[sqlx::test(migrations = "../../migrations")]
+async fn multi_org_user_in_org_a_context_cannot_touch_org_b(pool: PgPool) {
+    let s = seed(&pool).await;
+    // user_a: owner of A (seeded) and viewer of B. Extra viewer in A.
+    let extra = Uuid::new_v4();
+    for (org, user) in [(s.org_b, s.user_a), (s.org_a, extra)] {
+        sqlx::query("INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'viewer')")
+            .bind(org)
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(count(&pool, "organizations").await, 2);
+    assert_eq!(count(&pool, "organization_members").await, 4);
+    assert_eq!(count(&pool, "api_keys").await, 2);
+
+    // Sanity: without app.org_id the user does see both memberships and both orgs.
+    let mut tx = with_org(&pool, None, Some(s.user_a)).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_members").fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(n, 2);
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM organizations").fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(n, 2);
+    drop(tx);
+
+    // (a) organizations: unfiltered UPDATE and DELETE affect only org A.
+    let mut tx = with_org(&pool, Some(s.org_a), Some(s.user_a)).await.unwrap();
+    let upd = sqlx::query("UPDATE organizations SET name = 'pwned'").execute(&mut *tx).await.unwrap();
+    assert_eq!(upd.rows_affected(), 1);
+    tx.commit().await.unwrap();
+    let names: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM organizations").fetch_all(&pool).await.unwrap();
+    for (id, name) in names {
+        assert_eq!(name == "pwned", id == s.org_a, "only org A renamed");
+    }
+    // Moving a row to another org id is rejected by WITH CHECK.
+    let mut tx = with_org(&pool, Some(s.org_a), Some(s.user_a)).await.unwrap();
+    assert!(sqlx::query("UPDATE organizations SET id = $1").bind(s.org_b).execute(&mut *tx).await.is_err());
+    drop(tx);
+
+    // (b) members and api_keys: unfiltered writes never touch B's rows.
+    let mut tx = with_org(&pool, Some(s.org_a), Some(s.user_a)).await.unwrap();
+    let upd = sqlx::query("UPDATE organization_members SET invited_by = $1").bind(s.user_b).execute(&mut *tx).await.unwrap();
+    assert_eq!(upd.rows_affected(), 2, "org A has two members");
+    let upd = sqlx::query("UPDATE api_keys SET name = 'x'").execute(&mut *tx).await.unwrap();
+    assert_eq!(upd.rows_affected(), 1);
+    let del = sqlx::query("DELETE FROM organization_members WHERE role = 'viewer'").execute(&mut *tx).await.unwrap();
+    assert_eq!(del.rows_affected(), 1, "only A's viewer; user_a's viewer row in B survives");
+    let del = sqlx::query("DELETE FROM api_keys").execute(&mut *tx).await.unwrap();
+    assert_eq!(del.rows_affected(), 1);
+    tx.commit().await.unwrap();
+    let b_members: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_members WHERE organization_id = $1 AND invited_by IS NULL")
+        .bind(s.org_b).fetch_one(&pool).await.unwrap();
+    assert_eq!(b_members, 2, "org B members untouched");
+    let b_keys: i64 = sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE organization_id = $1 AND name = 'k'")
+        .bind(s.org_b).fetch_one(&pool).await.unwrap();
+    assert_eq!(b_keys, 1);
+
+    // (c) inserting a member row into org B is rejected.
+    let mut tx = with_org(&pool, Some(s.org_a), Some(s.user_a)).await.unwrap();
+    let ins = sqlx::query("INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'viewer')")
+        .bind(s.org_b).bind(Uuid::new_v4()).execute(&mut *tx).await;
+    assert!(ins.is_err());
+    drop(tx);
+
+    // (a, delete) unfiltered DELETE on organizations removes only org A.
+    let mut tx = with_org(&pool, Some(s.org_a), Some(s.user_a)).await.unwrap();
+    let del = sqlx::query("DELETE FROM organizations").execute(&mut *tx).await.unwrap();
+    assert_eq!(del.rows_affected(), 1);
+    tx.commit().await.unwrap();
+    let left: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM organizations").fetch_all(&pool).await.unwrap();
+    assert_eq!(left, vec![(s.org_b, "org-b".to_string())], "B exists with original name");
+    assert_eq!(count(&pool, "organization_members").await, 2, "B's members survive");
+    assert_eq!(count(&pool, "api_keys").await, 1, "B's key survives");
 }
