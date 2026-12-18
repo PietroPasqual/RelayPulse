@@ -1,11 +1,19 @@
+use std::collections::BTreeMap;
+use std::future::Future;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
 
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::checker::CheckResult;
+use crate::checker::{self, CheckResult, CheckTarget};
+use crate::crypto::HeaderCipher;
 use crate::db::with_worker;
-use crate::monitor_state::{self, MonitorState, MonitorStatus, Thresholds, Transition};
+use crate::monitor_state::{self, MonitorState, MonitorStatus, Outcome, Thresholds, Transition};
+use crate::ssrf::{self, Resolver, SsrfPolicy};
 use crate::transitions;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -166,4 +174,136 @@ pub async fn persist_result(
 
     tx.commit().await?;
     Ok(Some(transition))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SchedulerConfig {
+    pub tick: Duration,
+    pub concurrency: usize,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            tick: Duration::from_secs(10),
+            concurrency: 50,
+        }
+    }
+}
+
+fn build_check_target(m: &DueMonitor, cipher: &HeaderCipher) -> Result<CheckTarget, String> {
+    let url = ssrf::parse_target(&m.url).map_err(|e| format!("invalid monitor url: {e}"))?;
+    let method = reqwest::Method::from_bytes(m.method.as_bytes())
+        .map_err(|e| format!("invalid HTTP method: {e}"))?;
+    let headers = match &m.headers_encrypted {
+        Some(blob) => cipher
+            .decrypt(blob)
+            .map_err(|e| format!("failed to decrypt headers: {e}"))?,
+        None => BTreeMap::new(),
+    };
+    let timeout_ms = u64::try_from(m.timeout_ms.max(1)).unwrap_or(10_000);
+    let min_status = u16::try_from(m.expected_status_min).unwrap_or(200);
+    let max_status = u16::try_from(m.expected_status_max).unwrap_or(299);
+    let degraded_ms = u32::try_from(m.degraded_ms.max(0)).unwrap_or(1500);
+
+    Ok(CheckTarget {
+        url,
+        method,
+        headers,
+        body: m.body.clone(),
+        timeout: Duration::from_millis(timeout_ms),
+        expected_status: (min_status, max_status),
+        expect_body_contains: m.expect_body_contains.clone(),
+        expect_json_pointer: m.expect_json_pointer.clone(),
+        expect_json_value: m.expect_json_value.clone(),
+        degraded_ms,
+    })
+}
+
+pub async fn tick<R: Resolver + Clone + Send + Sync + 'static>(
+    pool: PgPool,
+    cipher: Arc<HeaderCipher>,
+    resolver: R,
+    policy: SsrfPolicy,
+    sem: Arc<Semaphore>,
+) -> Vec<JoinHandle<()>> {
+    let avail = sem.available_permits();
+    if avail == 0 {
+        return Vec::new();
+    }
+
+    let limit = i64::try_from(avail).unwrap_or(i64::MAX);
+    let due = match claim_due(&pool, limit).await {
+        Ok(list) => list,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to claim due monitors");
+            return Vec::new();
+        }
+    };
+
+    let mut handles = Vec::with_capacity(due.len());
+    for m in due {
+        let permit = match sem.clone().acquire_owned().await {
+            Ok(p) => p,
+            Err(_) => break,
+        };
+        let pool = pool.clone();
+        let cipher = cipher.clone();
+        let resolver = resolver.clone();
+        let handle = tokio::spawn(async move {
+            let _permit = permit;
+            let result = match build_check_target(&m, &cipher) {
+                Ok(target) => checker::run_check(&target, &resolver, &policy).await,
+                Err(msg) => CheckResult {
+                    outcome: Outcome::Fail,
+                    http_status: None,
+                    latency_ms: None,
+                    dns_ms: None,
+                    ttfb_ms: None,
+                    error_code: Some("config_error"),
+                    error_message: Some(msg),
+                },
+            };
+            if let Err(e) = persist_result(&pool, m.id, &result).await {
+                tracing::error!(monitor_id = %m.id, error = %e, "failed to persist check result");
+            }
+        });
+        handles.push(handle);
+    }
+
+    handles
+}
+
+pub async fn run_scheduler<R, F>(
+    pool: PgPool,
+    cipher: Arc<HeaderCipher>,
+    resolver: R,
+    policy: SsrfPolicy,
+    config: SchedulerConfig,
+    shutdown: F,
+) where
+    R: Resolver + Clone + Send + Sync + 'static,
+    F: Future<Output = ()> + Send,
+{
+    let sem = Arc::new(Semaphore::new(config.concurrency.max(1)));
+    let mut interval = tokio::time::interval(config.tick);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tokio::pin!(shutdown);
+
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => {
+                break;
+            }
+            _ = interval.tick() => {
+                let _handles = tick(
+                    pool.clone(),
+                    cipher.clone(),
+                    resolver.clone(),
+                    policy,
+                    sem.clone(),
+                ).await;
+            }
+        }
+    }
 }

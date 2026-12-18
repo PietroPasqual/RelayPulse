@@ -1,10 +1,39 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use relaypulse_api::{
-    app, auth::HttpJwksSource, AppState, Config, JwtConfig, SsrfPolicy, SystemResolver,
+    app,
+    auth::HttpJwksSource,
+    scheduler::{run_scheduler, SchedulerConfig},
+    AppState, Config, JwtConfig, SsrfPolicy, SystemResolver,
 };
 use sqlx::postgres::PgPoolOptions;
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}
 
 #[tokio::main]
 async fn main() {
@@ -23,8 +52,8 @@ async fn main() {
 
     if let Err(e) = relaypulse_api::db::self_check(&db).await {
         eprintln!(
-            "database not migrated or login role is not a member of relaypulse_app: {e}\n\
-             see apps/api/README.md (run the migrations; GRANT relaypulse_app TO <login role>)"
+            "database not migrated or login role is not a member of relaypulse_app / relaypulse_worker: {e}\n\
+             see README.md (run the migrations; GRANT relaypulse_app, relaypulse_worker TO <login role>)"
         );
         std::process::exit(1);
     }
@@ -48,10 +77,63 @@ async fn main() {
         SsrfPolicy::strict()
     };
     let resolver = Arc::new(SystemResolver);
-    let state = AppState { db, jwt, header_cipher, ssrf, resolver };
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        tracing::info!("shutdown signal received");
+        let _ = shutdown_tx.send(true);
+    });
+
+    let scheduler_handle = if cfg.scheduler_enabled {
+        let mut rx = shutdown_rx.clone();
+        let sched_cfg = SchedulerConfig {
+            tick: Duration::from_secs(cfg.scheduler_tick_secs),
+            concurrency: cfg.check_concurrency,
+        };
+        tracing::info!(
+            tick_secs = cfg.scheduler_tick_secs,
+            concurrency = cfg.check_concurrency,
+            "starting check scheduler"
+        );
+        Some(tokio::spawn(run_scheduler(
+            db.clone(),
+            header_cipher.clone(),
+            SystemResolver,
+            ssrf,
+            sched_cfg,
+            async move {
+                let _ = rx.wait_for(|&v| v).await;
+            },
+        )))
+    } else {
+        tracing::info!("check scheduler disabled (SCHEDULER_ENABLED=false)");
+        None
+    };
+
+    let state = AppState {
+        db,
+        jwt,
+        header_cipher,
+        ssrf,
+        resolver,
+    };
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await
         .expect("failed to bind");
     tracing::info!("listening on {}", cfg.bind_addr);
-    axum::serve(listener, app(state)).await.expect("server error");
+
+    let mut server_rx = shutdown_rx.clone();
+    axum::serve(listener, app(state))
+        .with_graceful_shutdown(async move {
+            let _ = server_rx.wait_for(|&v| v).await;
+        })
+        .await
+        .expect("server error");
+
+    if let Some(handle) = scheduler_handle {
+        if let Err(e) = handle.await {
+            tracing::error!(error = %e, "scheduler task panicked");
+        }
+    }
 }
