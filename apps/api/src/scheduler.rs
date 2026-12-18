@@ -170,10 +170,30 @@ pub async fn persist_result(
     .execute(&mut *tx)
     .await?;
 
-    transitions::handle_transition(&mut tx, monitor_id, row.organization_id, &transition).await?;
+    let root_cause = (transition == Transition::OpenedDown)
+        .then(|| derive_root_cause(result))
+        .flatten();
+    transitions::handle_transition(
+        &mut tx,
+        monitor_id,
+        row.organization_id,
+        &transition,
+        root_cause.as_deref(),
+    )
+    .await?;
 
     tx.commit().await?;
     Ok(Some(transition))
+}
+
+fn derive_root_cause(result: &CheckResult) -> Option<String> {
+    if let (Some(code), Some("http_status")) = (result.http_status, result.error_code) {
+        return Some(format!("HTTP {code}"));
+    }
+    result
+        .error_message
+        .clone()
+        .or_else(|| result.error_code.map(str::to_string))
 }
 
 #[derive(Debug, Clone, Copy)]
