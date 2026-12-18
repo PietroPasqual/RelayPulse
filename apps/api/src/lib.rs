@@ -1,5 +1,6 @@
 pub mod config;
 pub mod error;
+pub mod rbac;
 
 use axum::{routing::get, Router};
 use sqlx::PgPool;
