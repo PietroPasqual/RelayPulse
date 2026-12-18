@@ -14,6 +14,8 @@ const DEFAULT_JWKS_REFRESH_SECS: u64 = 600;
 const MIN_JWKS_REFRESH_SECS: u64 = 60;
 const DEFAULT_SCHEDULER_TICK_SECS: u64 = 10;
 const DEFAULT_CHECK_CONCURRENCY: usize = 50;
+const DEFAULT_WEBHOOK_TICK_SECS: u64 = 5;
+const DEFAULT_WEBHOOK_CONCURRENCY: usize = 20;
 const DEFAULT_ROLLUP_INTERVAL_SECS: u64 = 3600;
 
 #[derive(Debug, Clone)]
@@ -34,6 +36,10 @@ pub struct Config {
     pub scheduler_tick_secs: u64,
     /// Maximum concurrent in-flight monitor checks (`CHECK_CONCURRENCY`, default 50).
     pub check_concurrency: usize,
+    /// Webhook worker tick interval in seconds (`WEBHOOK_TICK_SECS`, default 5).
+    pub webhook_tick_secs: u64,
+    /// Maximum concurrent in-flight webhook deliveries (`WEBHOOK_CONCURRENCY`, default 20).
+    pub webhook_concurrency: usize,
     /// Daily rollup and check retention purge interval in seconds (`ROLLUP_INTERVAL_SECS`, default 3600, minimum 1).
     pub rollup_interval_secs: u64,
 }
@@ -79,6 +85,22 @@ impl Config {
                 .max(1),
             Err(_) => DEFAULT_CHECK_CONCURRENCY,
         };
+        let webhook_tick_secs = match std::env::var("WEBHOOK_TICK_SECS") {
+            Ok(v) => v
+                .trim()
+                .parse::<u64>()
+                .map_err(|e| format!("invalid WEBHOOK_TICK_SECS {v:?}: {e}"))?
+                .max(1),
+            Err(_) => DEFAULT_WEBHOOK_TICK_SECS,
+        };
+        let webhook_concurrency = match std::env::var("WEBHOOK_CONCURRENCY") {
+            Ok(v) => v
+                .trim()
+                .parse::<usize>()
+                .map_err(|e| format!("invalid WEBHOOK_CONCURRENCY {v:?}: {e}"))?
+                .max(1),
+            Err(_) => DEFAULT_WEBHOOK_CONCURRENCY,
+        };
         let rollup_interval_secs = match std::env::var("ROLLUP_INTERVAL_SECS") {
             Ok(v) => v
                 .trim()
@@ -100,6 +122,8 @@ impl Config {
             scheduler_enabled,
             scheduler_tick_secs,
             check_concurrency,
+            webhook_tick_secs,
+            webhook_concurrency,
             rollup_interval_secs,
         })
     }

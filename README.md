@@ -14,6 +14,8 @@ Multi-tenant uptime monitoring and check execution API (Rust, axum, sqlx, Postgr
 | `SCHEDULER_ENABLED` | no | `true` | Enable (`true`/`1`) or disable the in-process check scheduler |
 | `SCHEDULER_TICK_SECS` | no | `10` | Scheduler tick interval in seconds (minimum 1) |
 | `CHECK_CONCURRENCY` | no | `50` | Maximum concurrent in-flight monitor checks (minimum 1) |
+| `WEBHOOK_TICK_SECS` | no | `5` | Webhook worker tick interval in seconds (minimum 1) |
+| `WEBHOOK_CONCURRENCY` | no | `20` | Maximum concurrent in-flight webhook deliveries (minimum 1) |
 | `ALLOW_PRIVATE_TARGETS` | no | `false` | Permit private/loopback SSRF targets when `true`/`1` (dev/testing only) |
 | `JWKS_REFRESH_SECS` | no | `600` | Background JWKS refresh interval in seconds (minimum 60) |
 | `ROLLUP_INTERVAL_SECS` | no | `3600` | Daily rollup aggregation and 30-day check retention purge interval in seconds (minimum 1) |

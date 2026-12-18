@@ -6,6 +6,7 @@ use relaypulse_api::{
     auth::HttpJwksSource,
     rollups::run_rollup_loop,
     scheduler::{run_scheduler, SchedulerConfig},
+    webhook_worker::{run_webhook_worker, WebhookWorkerConfig},
     AppState, Config, JwtConfig, SsrfPolicy, SystemResolver,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -88,7 +89,7 @@ async fn main() {
         let _ = shutdown_tx.send(true);
     });
 
-    let (scheduler_handle, rollup_handle) = if cfg.scheduler_enabled {
+    let (scheduler_handle, rollup_handle, webhook_handle) = if cfg.scheduler_enabled {
         let mut sched_rx = shutdown_rx.clone();
         let sched_cfg = SchedulerConfig {
             tick: Duration::from_secs(cfg.scheduler_tick_secs),
@@ -125,10 +126,31 @@ async fn main() {
             },
         ));
 
-        (Some(sched), Some(rollup))
+        let mut webhook_rx = shutdown_rx.clone();
+        let webhook_cfg = WebhookWorkerConfig {
+            tick: Duration::from_secs(cfg.webhook_tick_secs),
+            concurrency: cfg.webhook_concurrency,
+        };
+        tracing::info!(
+            tick_secs = cfg.webhook_tick_secs,
+            concurrency = cfg.webhook_concurrency,
+            "starting webhook delivery worker"
+        );
+        let webhook = tokio::spawn(run_webhook_worker(
+            db.clone(),
+            header_cipher.clone(),
+            SystemResolver,
+            ssrf,
+            webhook_cfg,
+            async move {
+                let _ = webhook_rx.wait_for(|&v| v).await;
+            },
+        ));
+
+        (Some(sched), Some(rollup), Some(webhook))
     } else {
         tracing::info!("check scheduler disabled (SCHEDULER_ENABLED=false)");
-        (None, None)
+        (None, None, None)
     };
 
     let state = AppState {
@@ -159,6 +181,11 @@ async fn main() {
     if let Some(handle) = rollup_handle {
         if let Err(e) = handle.await {
             tracing::error!(error = %e, "rollup task panicked");
+        }
+    }
+    if let Some(handle) = webhook_handle {
+        if let Err(e) = handle.await {
+            tracing::error!(error = %e, "webhook worker task panicked");
         }
     }
 }
