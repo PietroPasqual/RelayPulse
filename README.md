@@ -19,6 +19,7 @@ Multi-tenant uptime monitoring and check execution API (Rust, axum, sqlx, Postgr
 | `ALLOW_PRIVATE_TARGETS` | no | `false` | Permit private/loopback SSRF targets when `true`/`1` (dev/testing only) |
 | `JWKS_REFRESH_SECS` | no | `600` | Background JWKS refresh interval in seconds (minimum 60) |
 | `ROLLUP_INTERVAL_SECS` | no | `3600` | Daily rollup aggregation and 30-day check retention purge interval in seconds (minimum 1) |
+| `CORS_ORIGIN` | no | `*` | Allowed CORS origin(s), comma-separated (defaults to permissive `*` when unset) |
 | `RUST_LOG` | no | `info` | `tracing` log filter |
 
 ## Database setup
