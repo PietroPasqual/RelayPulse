@@ -139,6 +139,7 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
     queryKey: ['public-status', activeSlug],
     queryFn: () => client.getPublicStatus(activeSlug),
     enabled: Boolean(activeSlug.trim()),
+    refetchInterval: 30_000,
   });
 
   function handleLoadSubmit(e: FormEvent) {

@@ -138,6 +138,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
     queryKey: ['webhooks'],
     queryFn: () => client.getWebhooks(),
     enabled: isConfigured,
+    refetchInterval: 30_000,
   });
 
   const deliveriesQuery = useQuery({
@@ -148,6 +149,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
         event_type: eventTypeFilter === 'all' ? undefined : eventTypeFilter,
       }),
     enabled: isConfigured,
+    refetchInterval: 30_000,
   });
 
   const deliveryDetailQuery = useQuery({
