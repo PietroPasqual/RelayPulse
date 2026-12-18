@@ -53,7 +53,17 @@ describe('App shell and navigation', () => {
       baseUrl: 'https://api.relaypulse.dev',
       orgId: '11111111-1111-1111-1111-111111111111',
       token: 'dev-token-secret',
+      demoMode: false,
     });
+  });
+
+  test('toggles Demo Mode ON and loads offline monitors', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo Mode: OFF' }));
+
+    expect(screen.getByRole('button', { name: 'Demo Mode: ON' })).toBeInTheDocument();
+    expect(screen.getByTestId('connection-status')).toHaveTextContent('demo mode');
+    expect(await screen.findByText('Checkout API')).toBeInTheDocument();
   });
 
   test('opens Status Page when initial path is /status/:slug', () => {

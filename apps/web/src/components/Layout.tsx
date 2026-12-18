@@ -15,6 +15,7 @@ export interface ConnectionSettings {
   baseUrl: string;
   token: string;
   orgId: string;
+  demoMode?: boolean;
 }
 
 interface LayoutProps {
@@ -40,7 +41,8 @@ export function Layout({
   onUpdateSettings,
   children,
 }: LayoutProps) {
-  const isConnected = Boolean(settings.orgId.trim() && settings.token.trim());
+  const isDemo = Boolean(settings.demoMode);
+  const isConnected = isDemo || Boolean(settings.orgId.trim() && settings.token.trim());
 
   return (
     <div className="app-shell">
@@ -78,14 +80,14 @@ export function Layout({
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
             <Plug size={13} aria-hidden="true" />
             <span className="mono" style={{ fontSize: 11 }}>
-              {isConnected ? 'API Configured' : 'Needs Org & Token'}
+              {isDemo ? 'Offline Demo' : isConnected ? 'API Configured' : 'Needs Org & Token'}
             </span>
           </div>
           <span
-            className={`badge ${isConnected ? 'badge-emerald' : 'badge-amber'}`}
+            className={`badge ${isDemo ? 'badge-sky' : isConnected ? 'badge-emerald' : 'badge-amber'}`}
             data-testid="connection-status"
           >
-            {isConnected ? 'ready' : 'unconfigured'}
+            {isDemo ? 'demo mode' : isConnected ? 'ready' : 'unconfigured'}
           </span>
         </div>
       </aside>
@@ -99,6 +101,7 @@ export function Layout({
               className="input"
               type="url"
               placeholder="http://localhost:8080"
+              disabled={isDemo}
               value={settings.baseUrl}
               onChange={(e) =>
                 onUpdateSettings({ ...settings, baseUrl: e.target.value })
@@ -113,6 +116,7 @@ export function Layout({
               className="input"
               type="text"
               placeholder="00000000-0000-0000-0000-000000000000"
+              disabled={isDemo}
               value={settings.orgId}
               onChange={(e) =>
                 onUpdateSettings({ ...settings, orgId: e.target.value })
@@ -127,11 +131,22 @@ export function Layout({
               className="input"
               type="password"
               placeholder="dev-token-..."
+              disabled={isDemo}
               value={settings.token}
               onChange={(e) =>
                 onUpdateSettings({ ...settings, token: e.target.value })
               }
             />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+            <button
+              type="button"
+              className={`btn ${isDemo ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => onUpdateSettings({ ...settings, demoMode: !isDemo })}
+            >
+              {isDemo ? 'Demo Mode: ON' : 'Demo Mode: OFF'}
+            </button>
           </div>
         </header>
 
