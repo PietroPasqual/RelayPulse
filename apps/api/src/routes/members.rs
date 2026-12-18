@@ -116,6 +116,20 @@ fn last_owner_conflict() -> ApiError {
     ApiError::Conflict("organization must keep at least one owner".to_string())
 }
 
+/// The caller's role was read before the owner locks were taken, so a concurrent
+/// demotion may have stripped it. If authorization relied on the actor being an
+/// owner, re-confirm that against the freshly locked owner set.
+fn ensure_actor_still_owner(
+    actor_is_owner: bool,
+    owners: &[Uuid],
+    actor: Uuid,
+) -> Result<(), ApiError> {
+    if actor_is_owner && !owners.contains(&actor) {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(())
+}
+
 /// In-code minimum-owner check on the locked owner set: the target is the only
 /// owner and would stop being one. The DB trigger remains the backstop.
 fn ensure_not_last_owner(owners: &[Uuid], target: Uuid) -> Result<(), ApiError> {
@@ -177,6 +191,7 @@ async fn change_role(
         .await
         .map_err(|e| internal("begin", e))?;
     let owners = lock_owners(&mut tx, ctx.org_id).await?;
+    ensure_actor_still_owner(actor_is_owner, &owners, ctx.user_id)?;
     if new_role != Role::Owner {
         ensure_not_last_owner(&owners, target_id)?;
     }
@@ -220,6 +235,7 @@ async fn remove_member(
         .await
         .map_err(|e| internal("begin", e))?;
     let owners = lock_owners(&mut tx, ctx.org_id).await?;
+    ensure_actor_still_owner(actor_is_owner, &owners, ctx.user_id)?;
     ensure_not_last_owner(&owners, target_id)?;
     let res = sqlx::query(
         "DELETE FROM organization_members \

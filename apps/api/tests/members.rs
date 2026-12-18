@@ -156,9 +156,11 @@ async fn concurrent_demotion_of_two_owners_one_succeeds(pool: PgPool) {
     );
     let mut codes = [r1.status.as_u16(), r2.status.as_u16()];
     codes.sort();
-    assert_eq!(codes, [200, 409], "{} / {}", r1.body, r2.body);
-    let loser = if r1.status == StatusCode::CONFLICT { &r1 } else { &r2 };
-    loser.assert_problem(409);
+    // The loser was demoted by the winner while its request was in flight, so it is
+    // no longer an owner when it gets the owner locks: 403 (it used to surface as 409).
+    assert_eq!(codes, [200, 403], "{} / {}", r1.body, r2.body);
+    let loser = if r1.status == StatusCode::FORBIDDEN { &r1 } else { &r2 };
+    loser.assert_problem(403);
     let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_members WHERE organization_id = $1 AND role = 'owner'")
         .bind(org)
         .fetch_one(&pool)
@@ -291,4 +293,89 @@ async fn cross_org_target_idor_404_and_row_unchanged(pool: PgPool) {
     r.assert_problem(404);
     assert_eq!(role_of(&pool, org_b, t).await.as_deref(), Some("developer"));
     assert_eq!(role_of(&pool, org_a, t).await, None);
+}
+
+/// Waits (polling pg_stat_activity, no fixed sleep) until some backend is blocked on a lock.
+async fn wait_for_lock_waiter(pool: &PgPool) {
+    for _ in 0..200 {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if n > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no request ever blocked on a lock");
+}
+
+/// X (owner) is demoted by another owner after X's request authenticated but
+/// before it locks the owner set. X must not then be able to demote Z.
+#[sqlx::test(migrations = "../../migrations")]
+async fn owner_demoted_mid_request_cannot_demote_other_owner(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (x, y, z) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for u in [x, y, z] {
+        add_member(&pool, org, u, "owner").await;
+    }
+    // The gate holds the owner row locks, so X's request authenticates (plain
+    // reads: still an owner) and then blocks in lock_owners. Meanwhile Y demotes X.
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT user_id FROM organization_members WHERE organization_id = $1 AND role = 'owner' FOR UPDATE")
+        .bind(org)
+        .fetch_all(&mut *gate)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE organization_members SET role = 'admin' WHERE organization_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(x)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let req = tokio::spawn({
+        let pool = pool.clone();
+        async move { patch(&pool, org, x, z, "viewer").await }
+    });
+    wait_for_lock_waiter(&pool).await;
+    gate.commit().await.unwrap();
+    let r = req.await.unwrap();
+    r.assert_problem(403);
+    assert_eq!(role_of(&pool, org, x).await.as_deref(), Some("admin"));
+    assert_eq!(role_of(&pool, org, z).await.as_deref(), Some("owner"));
+
+    // Same for removal.
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT user_id FROM organization_members WHERE organization_id = $1 AND role = 'owner' FOR UPDATE")
+        .bind(org)
+        .fetch_all(&mut *gate)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE organization_members SET role = 'admin' WHERE organization_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(y)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    add_member_in(&mut gate, org, Uuid::new_v4(), "owner").await;
+    let req = tokio::spawn({
+        let pool = pool.clone();
+        async move { send(test_app(pool.clone()), Method::DELETE, &member_uri(org, z), Some(y), None).await }
+    });
+    wait_for_lock_waiter(&pool).await;
+    gate.commit().await.unwrap();
+    req.await.unwrap().assert_problem(403);
+    assert_eq!(role_of(&pool, org, z).await.as_deref(), Some("owner"));
+}
+
+async fn add_member_in(tx: &mut sqlx::PgConnection, org: Uuid, user: Uuid, role: &str) {
+    sqlx::query("INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, $3)")
+        .bind(org)
+        .bind(user)
+        .bind(role)
+        .execute(tx)
+        .await
+        .unwrap();
 }
