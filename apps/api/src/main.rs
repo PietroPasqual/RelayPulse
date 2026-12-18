@@ -1,10 +1,13 @@
-use relaypulse_api::{app, AppState, Config, JwtConfig};
+use std::sync::Arc;
+
+use relaypulse_api::{app, auth::HttpJwksSource, AppState, Config, JwtConfig};
 use sqlx::postgres::PgPoolOptions;
+use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let cfg = Config::from_env().unwrap_or_else(|e| {
         eprintln!("config error: {e}");
@@ -15,7 +18,18 @@ async fn main() {
         .connect(&cfg.database_url)
         .await
         .expect("failed to connect to database");
-    let state = AppState { db, jwt: JwtConfig::new(cfg.jwt_audience.clone()) };
+
+    let source = Arc::new(HttpJwksSource::new(cfg.jwt_jwks_url.clone()).unwrap_or_else(|e| {
+        eprintln!("jwks setup error: {e}");
+        std::process::exit(1);
+    }));
+    let jwt = JwtConfig::new(cfg.jwt_audience.clone()).with_source(source.clone());
+    if let Err(e) = jwt.load_from(source.as_ref()).await {
+        eprintln!("failed to fetch JWKS from JWT_JWKS_URL at startup: {e}");
+        std::process::exit(1);
+    }
+
+    let state = AppState { db, jwt };
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await
         .expect("failed to bind");

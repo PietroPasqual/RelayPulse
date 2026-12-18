@@ -1,6 +1,9 @@
 use std::{
+    future::Future,
     net::SocketAddr,
-    sync::{Arc, RwLock},
+    pin::Pin,
+    sync::{Arc, Mutex, RwLock},
+    time::{Duration, Instant},
 };
 
 use jsonwebtoken::jwk::JwkSet;
@@ -31,18 +34,40 @@ impl Config {
     }
 }
 
-/// JWT validation settings. Behavior is filled in by the auth task.
+/// Source of the JWKS used to (re)load signing keys; injectable for tests.
+pub trait JwksSource: Send + Sync {
+    fn fetch(&self) -> Pin<Box<dyn Future<Output = Result<JwkSet, String>> + Send + '_>>;
+}
+
+/// JWT validation settings and key cache.
 #[derive(Clone)]
 pub struct JwtConfig {
     pub audience: String,
     pub jwks: Arc<RwLock<JwkSet>>,
+    pub(crate) source: Option<Arc<dyn JwksSource>>,
+    pub(crate) min_refetch_interval: Duration,
+    /// When the last on-demand refetch was attempted (success or failure).
+    pub(crate) last_refetch: Arc<Mutex<Option<Instant>>>,
 }
 
 impl JwtConfig {
     pub fn new(audience: String) -> Self {
+        Self::with_jwks(audience, JwkSet { keys: vec![] })
+    }
+
+    pub fn with_jwks(audience: String, jwks: JwkSet) -> Self {
         Self {
             audience,
-            jwks: Arc::new(RwLock::new(JwkSet { keys: vec![] })),
+            jwks: Arc::new(RwLock::new(jwks)),
+            source: None,
+            min_refetch_interval: Duration::from_secs(60),
+            last_refetch: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Enables refetching the JWKS from `source` when a token carries an unknown `kid`.
+    pub fn with_source(mut self, source: Arc<dyn JwksSource>) -> Self {
+        self.source = Some(source);
+        self
     }
 }

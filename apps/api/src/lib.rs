@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod config;
 pub mod error;
 pub mod rbac;
@@ -6,7 +7,7 @@ use axum::{routing::get, Router};
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
-pub use config::{Config, JwtConfig};
+pub use config::{Config, JwksSource, JwtConfig};
 pub use error::ApiError;
 
 #[derive(Clone)]
