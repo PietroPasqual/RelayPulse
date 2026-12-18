@@ -3,7 +3,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -23,43 +22,8 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-const AUD: &str = "relaypulse";
-const RSA_PEM: &[u8] = include_bytes!("fixtures/test_rsa.pem");
-const OTHER_RSA_PEM: &[u8] = include_bytes!("fixtures/other_rsa.pem");
-const EC_PEM: &[u8] = include_bytes!("fixtures/test_ec_pkcs8.pem");
-const JWKS: &str = include_str!("fixtures/jwks.json");
-const JWKS_OTHER_RSA: &str = include_str!("fixtures/jwks_other_rsa.json");
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
-}
-
-fn jwks(s: &str) -> JwkSet {
-    serde_json::from_str(s).unwrap()
-}
-
-fn claims(sub: &str, aud: &str, exp: u64) -> Value {
-    json!({ "sub": sub, "aud": aud, "exp": exp })
-}
-
-fn sign_with(alg: Algorithm, kid: Option<&str>, pem: &[u8], claims: &Value) -> String {
-    let key = match alg {
-        Algorithm::ES256 => EncodingKey::from_ec_pem(pem).unwrap(),
-        _ => EncodingKey::from_rsa_pem(pem).unwrap(),
-    };
-    let mut h = Header::new(alg);
-    h.kid = kid.map(str::to_string);
-    jsonwebtoken::encode(&h, claims, &key).unwrap()
-}
-
-fn good_token(sub: Uuid) -> String {
-    sign_with(
-        Algorithm::RS256,
-        Some("test-rsa"),
-        RSA_PEM,
-        &claims(&sub.to_string(), AUD, now() + 600),
-    )
-}
+mod common;
+use common::*;
 
 fn b64(v: &Value) -> String {
     use base64_url::encode;
@@ -135,25 +99,6 @@ async fn call(app: Router, uri: &str, token: Option<&str>) -> (StatusCode, Optio
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let v = serde_json::from_slice(&body).unwrap_or(Value::Null);
     (status, ct, v)
-}
-
-async fn new_org(pool: &PgPool) -> Uuid {
-    let slug = Uuid::new_v4().to_string();
-    sqlx::query_scalar("INSERT INTO organizations (name, slug) VALUES ($1, $1) RETURNING id")
-        .bind(slug)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-}
-
-async fn add_member(pool: &PgPool, org: Uuid, user: Uuid, role: &str) {
-    sqlx::query("INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, $3)")
-        .bind(org)
-        .bind(user)
-        .bind(role)
-        .execute(pool)
-        .await
-        .unwrap();
 }
 
 fn assert_401(r: &(StatusCode, Option<String>, Value)) {

@@ -1,0 +1,181 @@
+use axum::{
+    extract::State,
+    http::StatusCode,
+    routing::{delete, get},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::{
+    auth::{AuthContext, AuthUser},
+    extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
+    rbac::{can, Action, Env},
+    ApiError, AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/orgs", get(list_orgs).post(create_org))
+        .route("/api/v1/orgs/{org_id}", delete(delete_org))
+}
+
+pub(crate) fn internal(what: &'static str, e: sqlx::Error) -> ApiError {
+    tracing::error!(error = %e, "{what}");
+    ApiError::Internal
+}
+
+#[derive(Deserialize)]
+struct CreateOrg {
+    name: String,
+    slug: String,
+}
+
+fn valid_slug(s: &str) -> bool {
+    (3..=40).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+const ORG_COLS: &str = "o.id, o.name, o.slug, o.status_page_enabled, \
+    to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
+
+async fn create_org(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiJson(body): ApiJson<CreateOrg>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(ApiError::BadRequest("name must be 1-100 characters".to_string()));
+    }
+    if !valid_slug(&body.slug) {
+        return Err(ApiError::BadRequest(
+            "slug must match ^[a-z0-9-]{3,40}$".to_string(),
+        ));
+    }
+
+    let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
+    let row = sqlx::query(&format!(
+        "WITH o AS (INSERT INTO organizations (name, slug) VALUES ($1, $2) \
+         RETURNING id, name, slug, status_page_enabled, created_at) \
+         SELECT {ORG_COLS} FROM o"
+    ))
+    .bind(name)
+    .bind(&body.slug)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| match e.as_database_error() {
+        Some(d) if d.is_unique_violation() => {
+            ApiError::Conflict("organization slug already taken".to_string())
+        }
+        _ => internal("insert organization", e),
+    })?;
+    let org_id: Uuid = row.get("id");
+    sqlx::query(
+        "INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')",
+    )
+    .bind(org_id)
+    .bind(user.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal("insert owner membership", e))?;
+    tx.commit().await.map_err(|e| internal("commit", e))?;
+
+    Ok((StatusCode::CREATED, Json(org_json(&row, Some("owner")))))
+}
+
+fn org_json(row: &sqlx::postgres::PgRow, role: Option<&str>) -> Value {
+    let mut v = json!({
+        "id": row.get::<Uuid, _>("id"),
+        "name": row.get::<String, _>("name"),
+        "slug": row.get::<String, _>("slug"),
+        "status_page_enabled": row.get::<bool, _>("status_page_enabled"),
+        "created_at": row.get::<String, _>("created_at"),
+    });
+    if let Some(r) = role {
+        v["role"] = json!(r);
+    }
+    v
+}
+
+#[derive(Deserialize)]
+struct ListParams {
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+/// Caller's organizations, keyset-paginated on (created_at, id).
+async fn list_orgs(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(p): ApiQuery<ListParams>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = clamp_limit(p.limit);
+    // Cursor payload: "<created_at epoch microseconds>.<org uuid>".
+    let after: Option<(i64, Uuid)> = match p.cursor.as_deref() {
+        None => None,
+        Some(c) => {
+            let raw = decode_cursor(c)?;
+            let bad = || ApiError::BadRequest("invalid cursor".to_string());
+            let (micros, id) = raw.split_once('.').ok_or_else(bad)?;
+            Some((
+                micros.parse::<i64>().map_err(|_| bad())?,
+                Uuid::parse_str(id).map_err(|_| bad())?,
+            ))
+        }
+    };
+
+    let rows = sqlx::query(&format!(
+        "SELECT {ORG_COLS}, m.role, \
+                (extract(epoch FROM o.created_at) * 1000000)::bigint AS micros \
+         FROM organizations o \
+         JOIN organization_members m ON m.organization_id = o.id \
+         WHERE m.user_id = $1 \
+           AND ($2::bigint IS NULL OR \
+                (o.created_at, o.id) > (timestamptz 'epoch' + $2::bigint * interval '1 microsecond', $3::uuid)) \
+         ORDER BY o.created_at, o.id \
+         LIMIT $4"
+    ))
+    .bind(user.user_id)
+    .bind(after.map(|a| a.0))
+    .bind(after.map(|a| a.1))
+    .bind(limit + 1)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| internal("list organizations", e))?;
+
+    let has_more = rows.len() as i64 > limit;
+    let page = &rows[..rows.len().min(limit as usize)];
+    let next_cursor = if has_more {
+        page.last().map(|r| {
+            encode_cursor(&format!("{}.{}", r.get::<i64, _>("micros"), r.get::<Uuid, _>("id")))
+        })
+    } else {
+        None
+    };
+    let items: Vec<Value> = page
+        .iter()
+        .map(|r| org_json(r, Some(r.get::<String, _>("role").as_str())))
+        .collect();
+    Ok(Json(json!({ "items": items, "next_cursor": next_cursor })))
+}
+
+async fn delete_org(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+) -> Result<StatusCode, ApiError> {
+    if !can(ctx.role, Action::OrgDelete, Env::Production) {
+        return Err(ApiError::Forbidden);
+    }
+    let res = sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(ctx.org_id)
+        .execute(&state.db)
+        .await
+        .map_err(|e| internal("delete organization", e))?;
+    if res.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -1,0 +1,210 @@
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, patch},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::orgs::internal;
+use crate::{
+    auth::AuthContext,
+    extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
+    rbac::{can, Action, Env, Role},
+    ApiError, AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/orgs/{org_id}/members", get(list_members))
+        .route(
+            "/api/v1/orgs/{org_id}/members/{user_id}",
+            patch(change_role).delete(remove_member),
+        )
+}
+
+#[derive(Deserialize)]
+struct ListParams {
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+async fn list_members(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    ApiQuery(p): ApiQuery<ListParams>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = clamp_limit(p.limit);
+    // Cursor payload: the last returned user id.
+    let after: Option<Uuid> = match p.cursor.as_deref() {
+        None => None,
+        Some(c) => Some(
+            Uuid::parse_str(&decode_cursor(c)?)
+                .map_err(|_| ApiError::BadRequest("invalid cursor".to_string()))?,
+        ),
+    };
+    let rows = sqlx::query(
+        "SELECT user_id, role, invited_by FROM organization_members \
+         WHERE organization_id = $1 AND ($2::uuid IS NULL OR user_id > $2) \
+         ORDER BY user_id LIMIT $3",
+    )
+    .bind(ctx.org_id)
+    .bind(after)
+    .bind(limit + 1)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| internal("list members", e))?;
+
+    let has_more = rows.len() as i64 > limit;
+    let page = &rows[..rows.len().min(limit as usize)];
+    let next_cursor = if has_more {
+        page.last().map(|r| encode_cursor(&r.get::<Uuid, _>("user_id").to_string()))
+    } else {
+        None
+    };
+    let items: Vec<Value> = page
+        .iter()
+        .map(|r| {
+            json!({
+                "user_id": r.get::<Uuid, _>("user_id"),
+                "role": r.get::<String, _>("role"),
+                "invited_by": r.get::<Option<Uuid>, _>("invited_by"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "next_cursor": next_cursor })))
+}
+
+fn parse_user_id(raw: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(raw).map_err(|_| ApiError::BadRequest("invalid user id".to_string()))
+}
+
+/// Maps the last-owner trigger (SQLSTATE P0001 / 'last_owner_required') to 409.
+fn map_write_error(e: sqlx::Error) -> ApiError {
+    if let Some(d) = e.as_database_error() {
+        if d.code().as_deref() == Some("P0001") && d.message() == "last_owner_required" {
+            return ApiError::Conflict("organization must keep at least one owner".to_string());
+        }
+    }
+    internal("member write", e)
+}
+
+/// Serializes writers that may change the owner set: locks every owner row of
+/// the org in a fixed order (same order the DB trigger uses) before the write.
+/// Without this, two concurrent owner demotions each lock their own target row
+/// first and then deadlock inside the trigger.
+async fn lock_owners(tx: &mut sqlx::PgConnection, org_id: Uuid) -> Result<(), ApiError> {
+    sqlx::query(
+        "SELECT user_id FROM organization_members \
+         WHERE organization_id = $1 AND role = 'owner' ORDER BY user_id FOR UPDATE",
+    )
+    .bind(org_id)
+    .fetch_all(tx)
+    .await
+    .map_err(|e| internal("lock owners", e))?;
+    Ok(())
+}
+
+async fn target_role(state: &AppState, org_id: Uuid, user_id: Uuid) -> Result<Role, ApiError> {
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| internal("target lookup", e))?;
+    role.ok_or(ApiError::NotFound)?.parse().map_err(|_| {
+        tracing::error!("unknown role value in organization_members");
+        ApiError::Internal
+    })
+}
+
+#[derive(Deserialize)]
+struct ChangeRole {
+    role: String,
+}
+
+async fn change_role(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path((_org, user_raw)): Path<(String, String)>,
+    ApiJson(body): ApiJson<ChangeRole>,
+) -> Result<Json<Value>, ApiError> {
+    if !can(ctx.role, Action::MemberManage, Env::Production) {
+        return Err(ApiError::Forbidden);
+    }
+    let target_id = parse_user_id(&user_raw)?;
+    let new_role: Role = body
+        .role
+        .parse()
+        .map_err(|_| ApiError::BadRequest("unknown role".to_string()))?;
+    let current = target_role(&state, ctx.org_id, target_id).await?;
+
+    // Only an Owner may grant owner, or touch an owner.
+    let actor_is_owner = ctx.role == Role::Owner;
+    if !actor_is_owner && (new_role == Role::Owner || current == Role::Owner) {
+        return Err(ApiError::Forbidden);
+    }
+
+    // For non-owners the update itself refuses owner targets, closing the race
+    // between the check above and the write.
+    let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
+    lock_owners(&mut tx, ctx.org_id).await?;
+    let res = sqlx::query(
+        "UPDATE organization_members SET role = $3 \
+         WHERE organization_id = $1 AND user_id = $2 AND ($4 OR role <> 'owner')",
+    )
+    .bind(ctx.org_id)
+    .bind(target_id)
+    .bind(new_role.to_string())
+    .bind(actor_is_owner)
+    .execute(&mut *tx)
+    .await
+    .map_err(map_write_error)?;
+    if res.rows_affected() == 0 {
+        return Err(if actor_is_owner { ApiError::NotFound } else { ApiError::Forbidden });
+    }
+    tx.commit().await.map_err(|e| internal("commit", e))?;
+    Ok(Json(json!({
+        "organization_id": ctx.org_id,
+        "user_id": target_id,
+        "role": new_role.to_string(),
+    })))
+}
+
+async fn remove_member(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path((_org, user_raw)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    if !can(ctx.role, Action::MemberManage, Env::Production) {
+        return Err(ApiError::Forbidden);
+    }
+    let target_id = parse_user_id(&user_raw)?;
+    let current = target_role(&state, ctx.org_id, target_id).await?;
+    let actor_is_owner = ctx.role == Role::Owner;
+    if !actor_is_owner && current == Role::Owner {
+        return Err(ApiError::Forbidden);
+    }
+    let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
+    lock_owners(&mut tx, ctx.org_id).await?;
+    let res = sqlx::query(
+        "DELETE FROM organization_members \
+         WHERE organization_id = $1 AND user_id = $2 AND ($3 OR role <> 'owner')",
+    )
+    .bind(ctx.org_id)
+    .bind(target_id)
+    .bind(actor_is_owner)
+    .execute(&mut *tx)
+    .await
+    .map_err(map_write_error)?;
+    if res.rows_affected() == 0 {
+        return Err(if actor_is_owner { ApiError::NotFound } else { ApiError::Forbidden });
+    }
+    tx.commit().await.map_err(|e| internal("commit", e))?;
+    Ok(StatusCode::NO_CONTENT)
+}

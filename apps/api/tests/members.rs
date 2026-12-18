@@ -1,0 +1,217 @@
+mod common;
+use axum::http::{Method, StatusCode};
+use common::*;
+use serde_json::json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn role_of(pool: &PgPool, org: Uuid, user: Uuid) -> Option<String> {
+    sqlx::query_scalar("SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(user)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+fn member_uri(org: Uuid, user: Uuid) -> String {
+    format!("/api/v1/orgs/{org}/members/{user}")
+}
+
+async fn patch(pool: &PgPool, org: Uuid, actor: Uuid, target: Uuid, role: &str) -> Resp {
+    send(test_app(pool.clone()), Method::PATCH, &member_uri(org, target), Some(actor), Some(json!({"role": role}))).await
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn list_members_paginates(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let viewer = Uuid::new_v4();
+    add_member(&pool, org, viewer, "viewer").await;
+    for _ in 0..4 {
+        add_member(&pool, org, Uuid::new_v4(), "developer").await;
+    }
+    let mut seen = vec![];
+    let mut cursor: Option<String> = None;
+    loop {
+        let uri = match &cursor {
+            Some(c) => format!("/api/v1/orgs/{org}/members?limit=2&cursor={c}"),
+            None => format!("/api/v1/orgs/{org}/members?limit=2"),
+        };
+        let r = send(test_app(pool.clone()), Method::GET, &uri, Some(viewer), None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        for it in r.body["items"].as_array().unwrap() {
+            seen.push(it["user_id"].as_str().unwrap().to_string());
+            assert!(it["role"].is_string());
+        }
+        match r.body["next_cursor"].as_str() {
+            Some(c) => cursor = Some(c.to_string()),
+            None => break,
+        }
+    }
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 5);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn list_members_non_member_404(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let r = send(test_app(pool), Method::GET, &format!("/api/v1/orgs/{org}/members"), Some(Uuid::new_v4()), None).await;
+    r.assert_problem(404);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn viewer_cannot_change_roles_403(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (viewer, dev) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, viewer, "viewer").await;
+    add_member(&pool, org, dev, "developer").await;
+    let r = patch(&pool, org, viewer, dev, "admin").await;
+    r.assert_problem(403);
+    assert_eq!(role_of(&pool, org, dev).await.as_deref(), Some("developer"));
+    let r = send(test_app(pool.clone()), Method::DELETE, &member_uri(org, dev), Some(viewer), None).await;
+    r.assert_problem(403);
+    assert!(role_of(&pool, org, dev).await.is_some());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn admin_can_manage_non_owners(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (admin, dev) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, admin, "admin").await;
+    add_member(&pool, org, dev, "developer").await;
+    let r = patch(&pool, org, admin, dev, "viewer").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["role"], "viewer");
+    assert_eq!(role_of(&pool, org, dev).await.as_deref(), Some("viewer"));
+    let r = send(test_app(pool.clone()), Method::DELETE, &member_uri(org, dev), Some(admin), None).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert!(role_of(&pool, org, dev).await.is_none());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn admin_cannot_change_owner_role_403(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (admin, owner, owner2) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, admin, "admin").await;
+    add_member(&pool, org, owner, "owner").await;
+    add_member(&pool, org, owner2, "owner").await;
+    // demote an owner
+    patch(&pool, org, admin, owner, "viewer").await.assert_problem(403);
+    // promote someone (self) to owner
+    patch(&pool, org, admin, admin, "owner").await.assert_problem(403);
+    // remove an owner
+    send(test_app(pool.clone()), Method::DELETE, &member_uri(org, owner), Some(admin), None).await.assert_problem(403);
+    assert_eq!(role_of(&pool, org, owner).await.as_deref(), Some("owner"));
+    assert_eq!(role_of(&pool, org, admin).await.as_deref(), Some("admin"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn owner_can_promote_and_demote_owner(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (o1, dev) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, o1, "owner").await;
+    add_member(&pool, org, dev, "developer").await;
+    assert_eq!(patch(&pool, org, o1, dev, "owner").await.status, StatusCode::OK);
+    assert_eq!(patch(&pool, org, o1, dev, "admin").await.status, StatusCode::OK);
+    assert_eq!(role_of(&pool, org, dev).await.as_deref(), Some("admin"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn last_owner_demotion_409(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let owner = Uuid::new_v4();
+    add_member(&pool, org, owner, "owner").await;
+    patch(&pool, org, owner, owner, "admin").await.assert_problem(409);
+    assert_eq!(role_of(&pool, org, owner).await.as_deref(), Some("owner"));
+    let r = send(test_app(pool.clone()), Method::DELETE, &member_uri(org, owner), Some(owner), None).await;
+    r.assert_problem(409);
+    assert_eq!(role_of(&pool, org, owner).await.as_deref(), Some("owner"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn concurrent_demotion_of_two_owners_one_succeeds(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, a, "owner").await;
+    add_member(&pool, org, b, "owner").await;
+    // Hold row locks on both owners so that both requests pass authentication
+    // (plain reads, role still "owner") and then block at their UPDATE. Releasing
+    // the locks makes the two demotions race inside the DB, which is exactly the
+    // path the last-owner trigger has to serialize.
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT user_id FROM organization_members WHERE organization_id = $1 FOR UPDATE")
+        .bind(org)
+        .fetch_all(&mut *gate)
+        .await
+        .unwrap();
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        gate.commit().await.unwrap();
+    };
+    let (r1, r2, ()) = tokio::join!(
+        patch(&pool, org, a, b, "viewer"),
+        patch(&pool, org, b, a, "viewer"),
+        release,
+    );
+    let mut codes = [r1.status.as_u16(), r2.status.as_u16()];
+    codes.sort();
+    assert_eq!(codes, [200, 409], "{} / {}", r1.body, r2.body);
+    let loser = if r1.status == StatusCode::CONFLICT { &r1 } else { &r2 };
+    loser.assert_problem(409);
+    let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_members WHERE organization_id = $1 AND role = 'owner'")
+        .bind(org)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(owners, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn malformed_uuid_path_400(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let owner = Uuid::new_v4();
+    add_member(&pool, org, owner, "owner").await;
+    let r = send(test_app(pool.clone()), Method::PATCH, &format!("/api/v1/orgs/{org}/members/not-a-uuid"), Some(owner), Some(json!({"role":"viewer"}))).await;
+    r.assert_problem(400);
+    let r = send(test_app(pool.clone()), Method::DELETE, &format!("/api/v1/orgs/{org}/members/not-a-uuid"), Some(owner), None).await;
+    r.assert_problem(400);
+    let r = send(test_app(pool.clone()), Method::GET, "/api/v1/orgs/not-a-uuid/members", Some(owner), None).await;
+    r.assert_problem(400);
+    let r = send(test_app(pool), Method::DELETE, "/api/v1/orgs/not-a-uuid", Some(owner), None).await;
+    r.assert_problem(400);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn bad_role_value_400(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (owner, dev) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, owner, "owner").await;
+    add_member(&pool, org, dev, "developer").await;
+    patch(&pool, org, owner, dev, "superuser").await.assert_problem(400);
+    let r = send_raw(test_app(pool.clone()), Method::PATCH, &member_uri(org, dev), Some(owner), Some("{oops".into())).await;
+    r.assert_problem(400);
+    assert_eq!(role_of(&pool, org, dev).await.as_deref(), Some("developer"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn unknown_target_member_404(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let owner = Uuid::new_v4();
+    add_member(&pool, org, owner, "owner").await;
+    patch(&pool, org, owner, Uuid::new_v4(), "viewer").await.assert_problem(404);
+    let r = send(test_app(pool), Method::DELETE, &member_uri(org, Uuid::new_v4()), Some(owner), None).await;
+    r.assert_problem(404);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn cross_org_member_management_404(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let other = new_org(&pool).await;
+    let (owner, attacker, victim) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, owner, "owner").await;
+    add_member(&pool, other, attacker, "owner").await;
+    add_member(&pool, org, victim, "developer").await;
+    patch(&pool, org, attacker, victim, "viewer").await.assert_problem(404);
+    assert_eq!(role_of(&pool, org, victim).await.as_deref(), Some("developer"));
+}
