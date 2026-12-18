@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::orgs::{internal, lock_org};
 use crate::{
+    audit::{append_audit, AuditEntry},
     auth::AuthContext,
     db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
@@ -172,14 +173,29 @@ async fn create_webhook(
     .await
     .map_err(|e| internal("insert webhook_endpoint", e))?;
 
+    let endpoint = row_to_view(&row);
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "CREATE",
+            resource_type: "webhook_endpoint",
+            resource_id: endpoint.id.to_string(),
+            ip_address: None,
+            before_state: None,
+            after_state: serde_json::to_value(&endpoint).ok(),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit webhook create", e))?;
+
     tx.commit().await.map_err(|e| internal("commit", e))?;
 
     Ok((
         StatusCode::CREATED,
-        Json(WebhookCreatedView {
-            endpoint: row_to_view(&row),
-            secret,
-        }),
+        Json(WebhookCreatedView { endpoint, secret }),
     ))
 }
 
@@ -307,18 +323,20 @@ async fn patch_webhook(
         .await
         .map_err(|e| internal("begin", e))?;
 
-    let stored = sqlx::query(
-        "SELECT environment, status, consecutive_dlq_count \
+    let stored = sqlx::query(&format!(
+        "SELECT {WEBHOOK_COLS} \
          FROM webhook_endpoints \
          WHERE organization_id = $1 AND id = $2 \
-         FOR UPDATE",
-    )
+         FOR UPDATE"
+    ))
     .bind(ctx.org_id)
     .bind(endpoint_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal("lock webhook_endpoint", e))?
     .ok_or(ApiError::NotFound)?;
+
+    let before_view = row_to_view(&stored);
 
     let stored_env_raw: String = stored.get("environment");
     let stored_env: Env = stored_env_raw.parse().map_err(|_| {
@@ -365,8 +383,26 @@ async fn patch_webhook(
     .await
     .map_err(|e| internal("update webhook_endpoint", e))?;
 
+    let after_view = row_to_view(&row);
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "UPDATE",
+            resource_type: "webhook_endpoint",
+            resource_id: endpoint_id.to_string(),
+            ip_address: None,
+            before_state: serde_json::to_value(&before_view).ok(),
+            after_state: serde_json::to_value(&after_view).ok(),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit webhook update", e))?;
+
     tx.commit().await.map_err(|e| internal("commit", e))?;
-    Ok(Json(row_to_view(&row)))
+    Ok(Json(after_view))
 }
 
 async fn delete_webhook(
@@ -379,9 +415,9 @@ async fn delete_webhook(
         .await
         .map_err(|e| internal("begin", e))?;
 
-    let stored_env_raw: String = sqlx::query_scalar(
-        "SELECT environment FROM webhook_endpoints WHERE organization_id = $1 AND id = $2 FOR UPDATE",
-    )
+    let stored = sqlx::query(&format!(
+        "SELECT {WEBHOOK_COLS} FROM webhook_endpoints WHERE organization_id = $1 AND id = $2 FOR UPDATE"
+    ))
     .bind(ctx.org_id)
     .bind(endpoint_id)
     .fetch_optional(&mut *tx)
@@ -389,7 +425,8 @@ async fn delete_webhook(
     .map_err(|e| internal("lock webhook_endpoint", e))?
     .ok_or(ApiError::NotFound)?;
 
-    let stored_env: Env = stored_env_raw.parse().map_err(|_| {
+    let before_view = row_to_view(&stored);
+    let stored_env: Env = before_view.environment.parse().map_err(|_| {
         tracing::error!("unknown environment value in webhook_endpoints");
         ApiError::Internal
     })?;
@@ -403,6 +440,23 @@ async fn delete_webhook(
         .execute(&mut *tx)
         .await
         .map_err(|e| internal("delete webhook_endpoint", e))?;
+
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "DELETE",
+            resource_type: "webhook_endpoint",
+            resource_id: endpoint_id.to_string(),
+            ip_address: None,
+            before_state: serde_json::to_value(&before_view).ok(),
+            after_state: None,
+        },
+    )
+    .await
+    .map_err(|e| internal("audit webhook delete", e))?;
 
     tx.commit().await.map_err(|e| internal("commit", e))?;
     Ok(StatusCode::NO_CONTENT)
@@ -439,7 +493,8 @@ async fn rotate_secret(
         .map_err(|e| internal("begin", e))?;
 
     let stored = sqlx::query(
-        "SELECT environment, secret_encrypted \
+        "SELECT environment, secret_encrypted, \
+                to_char(secret_grace_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS secret_grace_until \
          FROM webhook_endpoints \
          WHERE organization_id = $1 AND id = $2 \
          FOR UPDATE",
@@ -460,6 +515,7 @@ async fn rotate_secret(
         return Err(ApiError::Forbidden);
     }
 
+    let prev_grace_until: Option<String> = stored.get("secret_grace_until");
     let prev_encrypted: Vec<u8> = stored.get("secret_encrypted");
     let new_secret = webhook_crypto::generate_secret();
     let new_encrypted = state
@@ -487,6 +543,23 @@ async fn rotate_secret(
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| internal("rotate webhook secret", e))?;
+
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "ROTATE_SECRET",
+            resource_type: "webhook_endpoint",
+            resource_id: endpoint_id.to_string(),
+            ip_address: None,
+            before_state: Some(json!({ "secret_grace_until": prev_grace_until })),
+            after_state: Some(json!({ "secret_grace_until": grace_until })),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit webhook rotate_secret", e))?;
 
     tx.commit().await.map_err(|e| internal("commit", e))?;
 

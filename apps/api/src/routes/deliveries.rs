@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::orgs::internal;
 use crate::{
+    audit::{append_audit, AuditEntry},
     auth::AuthContext,
     db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
@@ -345,12 +346,36 @@ async fn replay_delivery(
     .await
     .map_err(|e| internal("insert replay delivery", e))?;
 
+    let new_id: Uuid = inserted.get("id");
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "REPLAY",
+            resource_type: "webhook_delivery",
+            resource_id: new_id.to_string(),
+            ip_address: None,
+            before_state: None,
+            after_state: Some(json!({
+                "id": new_id,
+                "replayed_from_id": delivery_id,
+                "event_id": event_id,
+                "endpoint_id": endpoint_id,
+                "status": "pending",
+            })),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit delivery replay", e))?;
+
     tx.commit().await.map_err(|e| internal("commit", e))?;
 
     Ok((
         StatusCode::ACCEPTED,
         Json(DeliveryView {
-            id: inserted.get("id"),
+            id: new_id,
             organization_id: inserted.get("organization_id"),
             event_id: inserted.get("event_id"),
             endpoint_id: inserted.get("endpoint_id"),
@@ -425,6 +450,25 @@ async fn bulk_replay(
     .fetch_all(&mut *tx)
     .await
     .map_err(|e| internal("bulk replay deliveries", e))?;
+
+    for &id in &delivery_ids {
+        append_audit(
+            &mut tx,
+            AuditEntry {
+                organization_id: ctx.org_id,
+                actor_id: Some(ctx.user_id),
+                actor_type: "user",
+                action: "REPLAY",
+                resource_type: "webhook_delivery",
+                resource_id: id.to_string(),
+                ip_address: None,
+                before_state: None,
+                after_state: Some(json!({ "id": id, "bulk_replay": true })),
+            },
+        )
+        .await
+        .map_err(|e| internal("audit bulk replay", e))?;
+    }
 
     tx.commit().await.map_err(|e| internal("commit", e))?;
 

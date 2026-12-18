@@ -1,3 +1,4 @@
+pub mod audit;
 pub mod auth;
 pub mod backoff;
 pub mod checker;
