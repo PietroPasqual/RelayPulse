@@ -18,6 +18,9 @@ pub const APP_ROLE: &str = "relaypulse_app";
 /// Role the background scheduler/worker queries run as. Cross-tenant under RLS.
 pub const WORKER_ROLE: &str = "relaypulse_worker";
 
+/// Read-only role for unauthenticated public status page queries under RLS.
+pub const PUBLIC_ROLE: &str = "relaypulse_public";
+
 pub async fn with_org(
     pool: &PgPool,
     org_id: Option<Uuid>,
@@ -40,9 +43,16 @@ pub async fn with_worker(pool: &PgPool) -> Result<Transaction<'static, Postgres>
     Ok(tx)
 }
 
+/// Opens a read-only transaction scoped to the `relaypulse_public` role.
+pub async fn with_public(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(&format!("SET LOCAL ROLE {PUBLIC_ROLE}")).execute(&mut *tx).await?;
+    Ok(tx)
+}
+
 /// Startup check that the database is migrated and the connecting role may
-/// `SET ROLE relaypulse_app` / `SET ROLE relaypulse_worker` and read the tables.
-/// Never mutates anything.
+/// `SET ROLE relaypulse_app` / `SET ROLE relaypulse_worker` / `SET ROLE relaypulse_public`
+/// and read the tables. Never mutates anything.
 pub async fn self_check(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut tx = with_org(pool, None, None).await?;
     sqlx::query("SELECT 1 FROM organization_members LIMIT 0").execute(&mut *tx).await?;
@@ -50,5 +60,9 @@ pub async fn self_check(pool: &PgPool) -> Result<(), sqlx::Error> {
 
     let mut wtx = with_worker(pool).await?;
     sqlx::query("SELECT 1 FROM monitors LIMIT 0").execute(&mut *wtx).await?;
-    wtx.rollback().await
+    wtx.rollback().await?;
+
+    let mut ptx = with_public(pool).await?;
+    sqlx::query("SELECT 1 FROM incidents LIMIT 0").execute(&mut *ptx).await?;
+    ptx.rollback().await
 }
