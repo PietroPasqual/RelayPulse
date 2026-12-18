@@ -476,8 +476,10 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                       const canEnable = ep.status === 'paused' || ep.status === 'auto_disabled';
                       return (
                         <tr key={ep.id}>
-                          <td className="cell-truncate" title={ep.url}>
-                            <code className="mono">{ep.url}</code>
+                          <td title={ep.url}>
+                            <code className="mono cell-truncate" style={{ display: 'block' }}>
+                              {ep.url}
+                            </code>
                           </td>
                           <td className="hide-mobile">
                             <code className="mono">{ep.environment}</code>
