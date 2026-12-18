@@ -16,6 +16,7 @@ pub mod scheduler;
 pub mod ssrf;
 pub mod transitions;
 pub mod webhook_crypto;
+pub mod webhook_events;
 
 use std::sync::Arc;
 
