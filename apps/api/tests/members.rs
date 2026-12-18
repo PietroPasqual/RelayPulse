@@ -433,3 +433,66 @@ async fn member_patch_racing_org_delete_never_500(pool: PgPool) {
         assert_eq!((orgs, members), (0, 0), "org delete must win cleanly");
     }
 }
+
+async fn post_member(pool: &PgPool, org: Uuid, actor: Uuid, user: Uuid, role: &str) -> Resp {
+    send(
+        test_app(pool.clone()),
+        Method::POST,
+        &format!("/api/v1/orgs/{org}/members"),
+        Some(actor),
+        Some(json!({"user_id": user, "role": role})),
+    )
+    .await
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn owner_adds_member_201(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let owner = Uuid::new_v4();
+    add_member(&pool, org, owner, "owner").await;
+    let newbie = Uuid::new_v4();
+    let r = post_member(&pool, org, owner, newbie, "developer").await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    assert_eq!(role_of(&pool, org, newbie).await.as_deref(), Some("developer"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn admin_adds_non_owner_201_but_not_owner_403(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let admin = Uuid::new_v4();
+    add_member(&pool, org, admin, "admin").await;
+    let ok = Uuid::new_v4();
+    assert_eq!(post_member(&pool, org, admin, ok, "viewer").await.status, StatusCode::CREATED);
+    let denied = Uuid::new_v4();
+    let r = post_member(&pool, org, admin, denied, "owner").await;
+    r.assert_problem(403);
+    assert_eq!(role_of(&pool, org, denied).await, None);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn viewer_cannot_add_members_403(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let viewer = Uuid::new_v4();
+    add_member(&pool, org, viewer, "viewer").await;
+    let r = post_member(&pool, org, viewer, Uuid::new_v4(), "viewer").await;
+    r.assert_problem(403);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn adding_existing_member_409(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let owner = Uuid::new_v4();
+    add_member(&pool, org, owner, "owner").await;
+    let r = post_member(&pool, org, owner, owner, "admin").await;
+    r.assert_problem(409);
+    assert_eq!(role_of(&pool, org, owner).await.as_deref(), Some("owner"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn add_member_bad_role_400(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let owner = Uuid::new_v4();
+    add_member(&pool, org, owner, "owner").await;
+    let r = post_member(&pool, org, owner, Uuid::new_v4(), "superuser").await;
+    r.assert_problem(400);
+}
