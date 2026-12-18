@@ -19,12 +19,15 @@ use tower_http::trace::TraceLayer;
 pub use config::{Config, JwksSource, JwtConfig};
 pub use crypto::{CryptoError, HeaderCipher};
 pub use error::ApiError;
+pub use ssrf::{SsrfPolicy, SystemResolver};
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: PgPool,
     pub jwt: JwtConfig,
     pub header_cipher: Arc<HeaderCipher>,
+    pub ssrf: SsrfPolicy,
+    pub resolver: Arc<SystemResolver>,
 }
 
 async fn healthz() -> &'static str {

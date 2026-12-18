@@ -15,7 +15,7 @@ use http_body_util::BodyExt;
 use jsonwebtoken::{jwk::JwkSet, Algorithm, EncodingKey, Header};
 use relaypulse_api::{
     auth::{AuthContext, AuthUser, JwksSource},
-    AppState, JwtConfig,
+    AppState, JwtConfig, SsrfPolicy, SystemResolver,
 };
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -82,6 +82,8 @@ fn router(pool: PgPool, jwt: JwtConfig) -> Router {
             db: pool,
             jwt,
             header_cipher: common::test_header_cipher(),
+            ssrf: SsrfPolicy::strict(),
+            resolver: Arc::new(SystemResolver),
         })
 }
 

@@ -23,10 +23,12 @@ pub struct Config {
     pub jwks_refresh: Duration,
     /// AES-256-GCM key for encrypting monitor custom headers (`MONITOR_HEADERS_KEY`).
     pub monitor_headers_key: HeaderCipher,
+    /// Whether SSRF guard permits private/loopback targets (`ALLOW_PRIVATE_TARGETS`, default false).
+    pub allow_private_targets: bool,
 }
 
 impl Config {
-    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`.
+    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`.
     pub fn from_env() -> Result<Self, String> {
         fn var(name: &str) -> Result<String, String> {
             std::env::var(name).map_err(|_| format!("missing env var {name}"))
@@ -42,6 +44,10 @@ impl Config {
         let raw_key = var("MONITOR_HEADERS_KEY")?;
         let monitor_headers_key = HeaderCipher::from_base64(&raw_key)
             .map_err(|e| format!("invalid MONITOR_HEADERS_KEY: {e}"))?;
+        let allow_private_targets = match std::env::var("ALLOW_PRIVATE_TARGETS") {
+            Ok(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"),
+            Err(_) => false,
+        };
         Ok(Self {
             jwks_refresh: Duration::from_secs(refresh.max(MIN_JWKS_REFRESH_SECS)),
             database_url: var("DATABASE_URL")?,
@@ -51,6 +57,7 @@ impl Config {
                 .parse()
                 .map_err(|e| format!("invalid BIND_ADDR {bind:?}: {e}"))?,
             monitor_headers_key,
+            allow_private_targets,
         })
     }
 }

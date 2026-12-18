@@ -13,7 +13,7 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use jsonwebtoken::{jwk::JwkSet, Algorithm, EncodingKey, Header};
-use relaypulse_api::{app, AppState, HeaderCipher, JwtConfig};
+use relaypulse_api::{app, AppState, HeaderCipher, JwtConfig, SsrfPolicy, SystemResolver};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -69,6 +69,8 @@ pub fn test_app(pool: PgPool) -> Router {
         db: pool,
         jwt: JwtConfig::with_jwks(AUD.to_string(), jwks(JWKS)),
         header_cipher: test_header_cipher(),
+        ssrf: SsrfPolicy::strict(),
+        resolver: Arc::new(SystemResolver),
     })
 }
 

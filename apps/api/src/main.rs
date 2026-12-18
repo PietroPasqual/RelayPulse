@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use relaypulse_api::{app, auth::HttpJwksSource, AppState, Config, JwtConfig};
+use relaypulse_api::{
+    app, auth::HttpJwksSource, AppState, Config, JwtConfig, SsrfPolicy, SystemResolver,
+};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
@@ -40,7 +42,13 @@ async fn main() {
     relaypulse_api::auth::spawn_jwks_refresh(jwt.clone(), source.clone(), cfg.jwks_refresh);
 
     let header_cipher = Arc::new(cfg.monitor_headers_key);
-    let state = AppState { db, jwt, header_cipher };
+    let ssrf = if cfg.allow_private_targets {
+        SsrfPolicy::permissive()
+    } else {
+        SsrfPolicy::strict()
+    };
+    let resolver = Arc::new(SystemResolver);
+    let state = AppState { db, jwt, header_cipher, ssrf, resolver };
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await
         .expect("failed to bind");
