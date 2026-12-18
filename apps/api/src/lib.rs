@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod metrics;
 pub mod monitor_input;
 pub mod monitor_state;
 pub mod rbac;
