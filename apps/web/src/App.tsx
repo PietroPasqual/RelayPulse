@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
-import { ApiClient } from './api/client';
+import { ApiClient, ApiRequestError } from './api/client';
 import { DemoApiClient } from './api/demoClient';
 import { supabase } from './auth/supabase';
 import { LoginPanel } from './components/LoginPanel';
@@ -125,6 +125,7 @@ export default function App() {
   // With a token but no organization selected yet, pick the user's first org,
   // or create a personal one on first login.
   const bootstrapOrgRef = useMemo(() => ({ running: false }), []);
+  const [orgError, setOrgError] = useState<string | null>(null);
   useEffect(() => {
     if (!supabase || !settings.token || settings.orgId || bootstrapOrgRef.running) return;
     bootstrapOrgRef.running = true;
@@ -140,8 +141,11 @@ export default function App() {
           orgId = (await api.createOrg('Minha organização', slug)).id;
         }
         setSettings((prev) => (prev.orgId ? prev : { ...prev, orgId }));
+        setOrgError(null);
       } catch (err) {
         console.error('Falha ao carregar organizações', err);
+        const status = err instanceof ApiRequestError ? ` (HTTP ${err.status})` : '';
+        setOrgError(`${err instanceof Error ? err.message : 'Erro desconhecido'}${status}`);
       } finally {
         bootstrapOrgRef.running = false;
       }
@@ -161,7 +165,7 @@ export default function App() {
         settings={settings}
         onUpdateSettings={setSettings}
       >
-        <LoginPanel onSessionChange={onSessionChange} />
+        <LoginPanel onSessionChange={onSessionChange} orgError={orgError} />
 
         {activeTab === 'monitors' && (
           <MonitorsPage client={client} isConfigured={isConfigured} />

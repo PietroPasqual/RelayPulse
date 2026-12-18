@@ -4,9 +4,10 @@ import { supabase } from '../auth/supabase';
 
 interface LoginPanelProps {
   onSessionChange: (session: Session | null) => void;
+  orgError?: string | null;
 }
 
-export function LoginPanel({ onSessionChange }: LoginPanelProps) {
+export function LoginPanel({ onSessionChange, orgError }: LoginPanelProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -57,6 +58,7 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
 
   if (session) {
     return (
+      <>
       <div className="connection-bar" aria-label="Sessão">
         <div className="connection-field">
           <span className="label">Conectado como</span>
@@ -68,6 +70,12 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
           </button>
         </div>
       </div>
+        {orgError && (
+          <p role="alert" className="login-message">
+            Erro ao carregar a organização: {orgError}
+          </p>
+        )}
+      </>
     );
   }
 
