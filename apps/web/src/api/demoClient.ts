@@ -207,7 +207,7 @@ export class DemoApiClient {
       endpoint_id: '55555555-5555-4555-8555-555555555501',
       endpoint_url: 'https://hooks.slack.example/services/demo',
       status: 'dead_letter',
-      attempt_count: 7,
+      attempt_count: 1,
       next_attempt_at: new Date(Date.now() - 60_000).toISOString(),
       last_http_status: 503,
       last_latency_ms: 412,

@@ -305,6 +305,7 @@ pre,
   font-weight: 500;
   border: 1px solid transparent;
   text-transform: lowercase;
+  white-space: nowrap;
 }
 
 .badge-emerald {
@@ -365,6 +366,8 @@ pre,
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   padding: 18px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-title {
@@ -405,6 +408,8 @@ pre,
 }
 
 .table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -561,7 +566,7 @@ pre,
   color: var(--emerald-text);
 }
 
-@media (max-width: 1020px) {
+@media (max-width: 1360px) {
   .split-layout {
     grid-template-columns: 1fr;
   }
@@ -670,15 +675,17 @@ pre,
 
 .uptime-bars {
   display: grid;
-  grid-template-columns: repeat(90, minmax(2px, 1fr));
-  gap: 2px;
+  grid-template-columns: repeat(90, minmax(0, 1fr));
+  gap: 1px;
+  width: 100%;
+  max-width: 100%;
   align-items: stretch;
   height: 28px;
 }
 
 .uptime-bar {
   border-radius: 2px;
-  min-width: 2px;
+  min-width: 0;
   transition: transform 0.1s ease, opacity 0.1s ease;
 }
 
