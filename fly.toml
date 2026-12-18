@@ -1,36 +1,32 @@
-# Fly.io deploy for the RelayPulse API (apps/api).
-# Secrets are NOT stored here. Set them with `fly secrets set`.
+# fly.toml app configuration file generated for relaypulse-api on 2026-12-18T17:32:17Z
 #
-#   fly launch --no-deploy --copy-config --name relaypulse-api   # first time only
-#   fly secrets set DATABASE_URL='postgres://...' JWT_JWKS_URL='https://...' \
-#       JWT_AUDIENCE='...' MONITOR_HEADERS_KEY='...' CORS_ORIGIN='https://<pages-host>'
-#   fly deploy
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
 
-app = "relaypulse-api"
-primary_region = "gru"
+app = 'relaypulse-api'
+primary_region = 'iad'
 
 [build]
-  dockerfile = "Dockerfile"
+  dockerfile = 'Dockerfile'
 
 [env]
-  PORT = "8080"
-  # Run migrations as a separate step with the migrator role, not at boot.
-  AUTO_MIGRATE = "false"
+  AUTO_MIGRATE = 'false'
+  PORT = '8080'
 
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "off"   # the scheduler, rollup and webhook workers run in-process
+  auto_stop_machines = 'off'
   auto_start_machines = true
   min_machines_running = 1
 
   [[http_service.checks]]
-    grace_period = "15s"
-    interval = "30s"
-    method = "GET"
-    path = "/healthz"
-    timeout = "5s"
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '15s'
+    method = 'GET'
+    path = '/healthz'
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "512mb"
+  size = 'shared-cpu-1x'
+  memory = '512mb'
