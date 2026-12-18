@@ -19,6 +19,14 @@ async fn main() {
         .await
         .expect("failed to connect to database");
 
+    if let Err(e) = relaypulse_api::db::self_check(&db).await {
+        eprintln!(
+            "database not migrated or login role is not a member of relaypulse_app: {e}\n\
+             see apps/api/README.md (run the migrations; GRANT relaypulse_app TO <login role>)"
+        );
+        std::process::exit(1);
+    }
+
     let source = Arc::new(HttpJwksSource::new(cfg.jwt_jwks_url.clone()).unwrap_or_else(|e| {
         eprintln!("jwks setup error: {e}");
         std::process::exit(1);

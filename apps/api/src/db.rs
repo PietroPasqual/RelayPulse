@@ -29,3 +29,11 @@ pub async fn with_org(
         .await?;
     Ok(tx)
 }
+
+/// Startup check that the database is migrated and the connecting role may
+/// `SET ROLE relaypulse_app` and read the tenant tables. Never mutates anything.
+pub async fn self_check(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut tx = with_org(pool, None, None).await?;
+    sqlx::query("SELECT 1 FROM organization_members LIMIT 0").execute(&mut *tx).await?;
+    tx.rollback().await
+}
