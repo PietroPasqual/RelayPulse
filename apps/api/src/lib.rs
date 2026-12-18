@@ -1,0 +1,42 @@
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod extract;
+pub mod rbac;
+pub mod routes;
+
+use axum::{routing::get, Router};
+use sqlx::PgPool;
+use tower_http::trace::TraceLayer;
+
+pub use config::{Config, JwksSource, JwtConfig};
+pub use error::ApiError;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+    pub jwt: JwtConfig,
+}
+
+async fn healthz() -> &'static str {
+    "ok"
+}
+
+async fn fallback() -> ApiError {
+    ApiError::NotFound
+}
+
+async fn method_not_allowed() -> ApiError {
+    ApiError::MethodNotAllowed
+}
+
+pub fn app(state: AppState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .merge(routes::router())
+        .fallback(fallback)
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
