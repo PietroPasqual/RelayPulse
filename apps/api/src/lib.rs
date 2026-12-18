@@ -3,6 +3,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod monitor_state;
 pub mod rbac;
 pub mod routes;
 pub mod ssrf;
