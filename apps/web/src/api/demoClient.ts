@@ -29,6 +29,10 @@ function daysAgoIso(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString();
 }
 
+function minsAgoIso(mins: number): string {
+  return new Date(Date.now() - mins * 60_000).toISOString();
+}
+
 function dayDate(daysAgo: number): string {
   return new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
 }
@@ -93,17 +97,29 @@ function assertSafeTargetUrl(raw: string): void {
 
 const DEMO_ORG_ID = '11111111-1111-4111-8111-111111111111';
 
+const MON_CHECKOUT = '22222222-2222-4222-8222-222222222201';
+const MON_SEARCH = '22222222-2222-4222-8222-222222222202';
+const MON_BILLING = '22222222-2222-4222-8222-222222222203';
+const MON_AUTH = '22222222-2222-4222-8222-222222222204';
+const MON_ORDERS = '22222222-2222-4222-8222-222222222205';
+const MON_INVOICES = '22222222-2222-4222-8222-222222222206';
+
+const EP_SLACK = '55555555-5555-4555-8555-555555555501';
+const EP_PAGERDUTY = '55555555-5555-4555-8555-555555555502';
+const EP_STAGING = '55555555-5555-4555-8555-555555555503';
+const EP_DEV = '55555555-5555-4555-8555-555555555504';
+
 export class DemoApiClient {
   private monitors: MonitorView[] = [
     {
-      id: '22222222-2222-4222-8222-222222222201',
+      id: MON_CHECKOUT,
       organization_id: DEMO_ORG_ID,
       environment: 'production',
-      name: 'Checkout API',
-      url: 'https://api.acme.dev/health',
-      method: 'GET',
-      header_names: ['X-Health-Token'],
-      body: null,
+      name: 'Checkout Payment API',
+      url: 'https://checkout.acme.dev/v2/health',
+      method: 'POST',
+      header_names: ['X-Health-Token', 'X-Region'],
+      body: '{"probe":"synthetic"}',
       interval_sec: 60,
       timeout_ms: 10_000,
       expected_status_min: 200,
@@ -117,51 +133,51 @@ export class DemoApiClient {
       recovery_threshold: 2,
       status: 'up',
       consecutive_failures: 0,
-      consecutive_successes: 48,
+      consecutive_successes: 142,
       consecutive_degraded: 0,
       next_check_at: new Date(Date.now() + 42_000).toISOString(),
       last_checked_at: new Date(Date.now() - 18_000).toISOString(),
       is_public: true,
-      created_by: null,
-      created_at: daysAgoIso(30),
+      created_by: 'alice@acme.dev',
+      created_at: daysAgoIso(60),
       updated_at: new Date(Date.now() - 18_000).toISOString(),
     },
     {
-      id: '22222222-2222-4222-8222-222222222202',
+      id: MON_SEARCH,
       organization_id: DEMO_ORG_ID,
       environment: 'production',
-      name: 'Search Edge Gateway',
+      name: 'Search & Catalog Edge',
       url: 'https://search.acme.dev/ready',
       method: 'GET',
-      header_names: [],
+      header_names: ['X-Edge-Pop'],
       body: null,
       interval_sec: 60,
       timeout_ms: 10_000,
       expected_status_min: 200,
       expected_status_max: 299,
       expect_body_contains: null,
-      expect_json_pointer: null,
-      expect_json_value: null,
+      expect_json_pointer: '/index_ready',
+      expect_json_value: 'true',
       degraded_ms: 1200,
       degraded_threshold: 2,
       failure_threshold: 2,
       recovery_threshold: 2,
       status: 'degraded',
       consecutive_failures: 0,
-      consecutive_successes: 3,
-      consecutive_degraded: 3,
+      consecutive_successes: 14,
+      consecutive_degraded: 4,
       next_check_at: new Date(Date.now() + 31_000).toISOString(),
       last_checked_at: new Date(Date.now() - 29_000).toISOString(),
       is_public: true,
-      created_by: null,
-      created_at: daysAgoIso(25),
+      created_by: 'oncall-sre@acme.dev',
+      created_at: daysAgoIso(45),
       updated_at: new Date(Date.now() - 29_000).toISOString(),
     },
     {
-      id: '22222222-2222-4222-8222-222222222204',
+      id: MON_AUTH,
       organization_id: DEMO_ORG_ID,
       environment: 'production',
-      name: 'Auth JWKS Endpoint',
+      name: 'Auth JWKS & OAuth2',
       url: 'https://auth.acme.dev/.well-known/jwks.json',
       method: 'GET',
       header_names: [],
@@ -179,17 +195,48 @@ export class DemoApiClient {
       recovery_threshold: 2,
       status: 'up',
       consecutive_failures: 0,
-      consecutive_successes: 120,
+      consecutive_successes: 310,
       consecutive_degraded: 0,
       next_check_at: new Date(Date.now() + 190_000).toISOString(),
       last_checked_at: new Date(Date.now() - 110_000).toISOString(),
       is_public: true,
-      created_by: null,
-      created_at: daysAgoIso(45),
+      created_by: 'secops@acme.dev',
+      created_at: daysAgoIso(90),
       updated_at: new Date(Date.now() - 110_000).toISOString(),
     },
     {
-      id: '22222222-2222-4222-8222-222222222203',
+      id: MON_ORDERS,
+      organization_id: DEMO_ORG_ID,
+      environment: 'production',
+      name: 'Order Fulfillment Queue',
+      url: 'https://orders.acme.dev/healthz',
+      method: 'GET',
+      header_names: ['Authorization'],
+      body: null,
+      interval_sec: 30,
+      timeout_ms: 8_000,
+      expected_status_min: 200,
+      expected_status_max: 204,
+      expect_body_contains: null,
+      expect_json_pointer: '/queue_healthy',
+      expect_json_value: 'true',
+      degraded_ms: 900,
+      degraded_threshold: 2,
+      failure_threshold: 3,
+      recovery_threshold: 2,
+      status: 'up',
+      consecutive_failures: 0,
+      consecutive_successes: 89,
+      consecutive_degraded: 0,
+      next_check_at: new Date(Date.now() + 12_000).toISOString(),
+      last_checked_at: new Date(Date.now() - 18_000).toISOString(),
+      is_public: true,
+      created_by: 'alice@acme.dev',
+      created_at: daysAgoIso(35),
+      updated_at: new Date(Date.now() - 18_000).toISOString(),
+    },
+    {
+      id: MON_BILLING,
       organization_id: DEMO_ORG_ID,
       environment: 'staging',
       name: 'Billing Webhook Worker',
@@ -215,9 +262,40 @@ export class DemoApiClient {
       next_check_at: new Date(Date.now() + 120_000).toISOString(),
       last_checked_at: new Date(Date.now() - 180_000).toISOString(),
       is_public: false,
-      created_by: null,
+      created_by: 'bruno@acme.dev',
       created_at: daysAgoIso(14),
       updated_at: new Date(Date.now() - 180_000).toISOString(),
+    },
+    {
+      id: MON_INVOICES,
+      organization_id: DEMO_ORG_ID,
+      environment: 'development',
+      name: 'Legacy Invoice Importer',
+      url: 'https://dev-invoices.acme.dev/ping',
+      method: 'GET',
+      header_names: ['X-Dev-Bypass'],
+      body: null,
+      interval_sec: 900,
+      timeout_ms: 15_000,
+      expected_status_min: 200,
+      expected_status_max: 299,
+      expect_body_contains: 'pong',
+      expect_json_pointer: null,
+      expect_json_value: null,
+      degraded_ms: 2500,
+      degraded_threshold: 3,
+      failure_threshold: 3,
+      recovery_threshold: 2,
+      status: 'paused',
+      consecutive_failures: 0,
+      consecutive_successes: 0,
+      consecutive_degraded: 0,
+      next_check_at: new Date(Date.now() + 600_000).toISOString(),
+      last_checked_at: daysAgoIso(3),
+      is_public: false,
+      created_by: 'bruno@acme.dev',
+      created_at: daysAgoIso(20),
+      updated_at: daysAgoIso(3),
     },
   ];
 
@@ -225,15 +303,15 @@ export class DemoApiClient {
     {
       id: '33333333-3333-4333-8333-333333333301',
       organization_id: DEMO_ORG_ID,
-      monitor_id: '22222222-2222-4222-8222-222222222203',
+      monitor_id: MON_BILLING,
       status: 'open',
-      severity: 'major',
-      opened_at: new Date(Date.now() - 18 * 60_000).toISOString(),
+      severity: 'critical',
+      opened_at: minsAgoIso(18),
       acknowledged_at: null,
       acknowledged_by: null,
       resolved_at: null,
       mttr_seconds: null,
-      root_cause: 'HTTP 503',
+      root_cause: 'HTTP 503 Service Unavailable',
       updates: [
         {
           id: '44444444-4444-4444-8444-444444444401',
@@ -242,31 +320,106 @@ export class DemoApiClient {
           author_id: null,
           message: 'Investigating elevated 503 responses on staging billing worker.',
           is_public: true,
-          created_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+          created_at: minsAgoIso(15),
+        },
+        {
+          id: '44444444-4444-4444-8444-444444444402',
+          incident_id: '33333333-3333-4333-8333-333333333301',
+          organization_id: DEMO_ORG_ID,
+          author_id: 'bruno@acme.dev',
+          message: 'Internal note: Stripe sandbox webhook secret rotation triggered pod crashloop.',
+          is_public: false,
+          created_at: minsAgoIso(9),
         },
       ],
     },
     {
       id: '33333333-3333-4333-8333-333333333302',
       organization_id: DEMO_ORG_ID,
-      monitor_id: '22222222-2222-4222-8222-222222222201',
+      monitor_id: MON_SEARCH,
+      status: 'acknowledged',
+      severity: 'major',
+      opened_at: minsAgoIso(42),
+      acknowledged_at: minsAgoIso(25),
+      acknowledged_by: 'oncall-sre@acme.dev',
+      resolved_at: null,
+      mttr_seconds: null,
+      root_cause: 'latency > 1200ms (p95: 1840ms)',
+      updates: [
+        {
+          id: '44444444-4444-4444-8444-444444444403',
+          incident_id: '33333333-3333-4333-8333-333333333302',
+          organization_id: DEMO_ORG_ID,
+          author_id: 'oncall-sre@acme.dev',
+          message: 'Search & Catalog Edge experiencing elevated read latency in sa-east-1.',
+          is_public: true,
+          created_at: minsAgoIso(24),
+        },
+        {
+          id: '44444444-4444-4444-8444-444444444404',
+          incident_id: '33333333-3333-4333-8333-333333333302',
+          organization_id: DEMO_ORG_ID,
+          author_id: 'oncall-sre@acme.dev',
+          message: 'Internal note: Rebalancing read-replica connections; monitoring p95.',
+          is_public: false,
+          created_at: minsAgoIso(12),
+        },
+      ],
+    },
+    {
+      id: '33333333-3333-4333-8333-333333333303',
+      organization_id: DEMO_ORG_ID,
+      monitor_id: MON_CHECKOUT,
       status: 'resolved',
       severity: 'major',
       opened_at: daysAgoIso(2),
       acknowledged_at: daysAgoIso(2),
-      acknowledged_by: 'demo-sre',
+      acknowledged_by: 'alice@acme.dev',
       resolved_at: new Date(Date.now() - 2 * 86_400_000 + 420_000).toISOString(),
       mttr_seconds: 420,
-      root_cause: 'timeout',
+      root_cause: 'timeout (10000ms)',
       updates: [
         {
-          id: '44444444-4444-4444-8444-444444444402',
-          incident_id: '33333333-3333-4333-8333-333333333302',
+          id: '44444444-4444-4444-8444-444444444405',
+          incident_id: '33333333-3333-4333-8333-333333333303',
           organization_id: DEMO_ORG_ID,
-          author_id: 'demo-sre',
-          message: 'Upstream connection pool saturated; scaled replicas and confirmed recovery.',
+          author_id: 'alice@acme.dev',
+          message: 'Upstream connection pool saturated; scaled replicas from 4 to 8.',
           is_public: true,
-          created_at: new Date(Date.now() - 2 * 86_400_000 + 300_000).toISOString(),
+          created_at: new Date(Date.now() - 2 * 86_400_000 + 210_000).toISOString(),
+        },
+        {
+          id: '44444444-4444-4444-8444-444444444406',
+          incident_id: '33333333-3333-4333-8333-333333333303',
+          organization_id: DEMO_ORG_ID,
+          author_id: 'alice@acme.dev',
+          message: 'Checkout Payment API recovered after 2 consecutive healthy checks (MTTR 7m 0s).',
+          is_public: true,
+          created_at: new Date(Date.now() - 2 * 86_400_000 + 420_000).toISOString(),
+        },
+      ],
+    },
+    {
+      id: '33333333-3333-4333-8333-333333333304',
+      organization_id: DEMO_ORG_ID,
+      monitor_id: MON_ORDERS,
+      status: 'resolved',
+      severity: 'minor',
+      opened_at: daysAgoIso(6),
+      acknowledged_at: daysAgoIso(6),
+      acknowledged_by: 'oncall-sre@acme.dev',
+      resolved_at: new Date(Date.now() - 6 * 86_400_000 + 195_000).toISOString(),
+      mttr_seconds: 195,
+      root_cause: 'assertion_failed (/queue_healthy)',
+      updates: [
+        {
+          id: '44444444-4444-4444-8444-444444444407',
+          incident_id: '33333333-3333-4333-8333-333333333304',
+          organization_id: DEMO_ORG_ID,
+          author_id: 'oncall-sre@acme.dev',
+          message: 'Worker consumers drained backlog; /queue_healthy returned true.',
+          is_public: true,
+          created_at: new Date(Date.now() - 6 * 86_400_000 + 195_000).toISOString(),
         },
       ],
     },
@@ -274,10 +427,10 @@ export class DemoApiClient {
 
   private webhooks: WebhookEndpointView[] = [
     {
-      id: '55555555-5555-4555-8555-555555555501',
+      id: EP_SLACK,
       organization_id: DEMO_ORG_ID,
       environment: 'production',
-      url: 'https://hooks.slack.example/services/demo',
+      url: 'https://hooks.slack.com/services/T04ACME/B09OPS/demo',
       subscribed_events: ['incident.opened', 'incident.resolved', 'cert.expiring'],
       status: 'active',
       consecutive_dlq_count: 0,
@@ -287,17 +440,48 @@ export class DemoApiClient {
       updated_at: daysAgoIso(1),
     },
     {
-      id: '55555555-5555-4555-8555-555555555502',
+      id: EP_PAGERDUTY,
+      organization_id: DEMO_ORG_ID,
+      environment: 'production',
+      url: 'https://events.pagerduty.com/v2/enqueue',
+      subscribed_events: [
+        'incident.opened',
+        'incident.acknowledged',
+        'incident.resolved',
+        'monitor.degraded',
+      ],
+      status: 'active',
+      consecutive_dlq_count: 1,
+      last_dlq_at: daysAgoIso(4),
+      secret_grace_until: null,
+      created_at: daysAgoIso(35),
+      updated_at: daysAgoIso(2),
+    },
+    {
+      id: EP_STAGING,
       organization_id: DEMO_ORG_ID,
       environment: 'staging',
-      url: 'https://pagerduty.example/relaypulse/events',
-      subscribed_events: ['incident.opened', 'incident.acknowledged', 'monitor.degraded'],
+      url: 'https://ops-mirror.staging.acme.dev/webhooks/relaypulse',
+      subscribed_events: ['incident.opened', 'incident.updated', 'monitor.degraded'],
       status: 'auto_disabled',
       consecutive_dlq_count: 25,
-      last_dlq_at: new Date(Date.now() - 45 * 60_000).toISOString(),
+      last_dlq_at: minsAgoIso(45),
       secret_grace_until: null,
       created_at: daysAgoIso(12),
-      updated_at: new Date(Date.now() - 45 * 60_000).toISOString(),
+      updated_at: minsAgoIso(45),
+    },
+    {
+      id: EP_DEV,
+      organization_id: DEMO_ORG_ID,
+      environment: 'development',
+      url: 'https://dev-tunnel.acme.dev/hooks/relaypulse',
+      subscribed_events: ['webhook.test', 'incident.opened'],
+      status: 'paused',
+      consecutive_dlq_count: 0,
+      last_dlq_at: null,
+      secret_grace_until: null,
+      created_at: daysAgoIso(8),
+      updated_at: daysAgoIso(2),
     },
   ];
 
@@ -307,17 +491,17 @@ export class DemoApiClient {
       organization_id: DEMO_ORG_ID,
       event_id: '77777777-7777-4777-8777-777777777701',
       event_type: 'incident.opened',
-      endpoint_id: '55555555-5555-4555-8555-555555555501',
-      endpoint_url: 'https://hooks.slack.example/services/demo',
+      endpoint_id: EP_STAGING,
+      endpoint_url: 'https://ops-mirror.staging.acme.dev/webhooks/relaypulse',
       status: 'dead_letter',
       attempt_count: 7,
-      next_attempt_at: new Date(Date.now() - 60_000).toISOString(),
+      next_attempt_at: minsAgoIso(1),
       last_http_status: 503,
       last_latency_ms: 412,
       is_replay: false,
       replayed_from_id: null,
       created_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
-      updated_at: new Date(Date.now() - 60_000).toISOString(),
+      updated_at: minsAgoIso(1),
       event: {
         id: '77777777-7777-4777-8777-777777777701',
         type: 'incident.opened',
@@ -327,11 +511,12 @@ export class DemoApiClient {
           api_version: '2026-01-01',
           occurred_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
           organization_id: DEMO_ORG_ID,
-          environment: 'production',
+          environment: 'staging',
           data: {
             incident_id: '33333333-3333-4333-8333-333333333301',
+            monitor_id: MON_BILLING,
             monitor_name: 'Billing Webhook Worker',
-            reason: 'HTTP 503',
+            reason: 'HTTP 503 Service Unavailable',
           },
         },
         created_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
@@ -348,7 +533,7 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 1, next retry ~10s)"}',
+          response_body_preview: '{"error":"upstream unavailable (attempt 1 -> retry ~10s)"}',
           latency_ms: 198,
           error_reason: 'http 503',
           attempted_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
@@ -364,7 +549,7 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 2, next retry ~30s)"}',
+          response_body_preview: '{"error":"upstream unavailable (attempt 2 -> retry ~30s)"}',
           latency_ms: 215,
           error_reason: 'http 503',
           attempted_at: new Date(Date.now() - 8 * 3_600_000 + 11_000).toISOString(),
@@ -380,7 +565,7 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 3, next retry ~2m)"}',
+          response_body_preview: '{"error":"upstream unavailable (attempt 3 -> retry ~2m)"}',
           latency_ms: 244,
           error_reason: 'http 503',
           attempted_at: new Date(Date.now() - 8 * 3_600_000 + 42_000).toISOString(),
@@ -396,7 +581,7 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 4, next retry ~10m)"}',
+          response_body_preview: '{"error":"upstream unavailable (attempt 4 -> retry ~10m)"}',
           latency_ms: 301,
           error_reason: 'http 503',
           attempted_at: new Date(Date.now() - 8 * 3_600_000 + 165_000).toISOString(),
@@ -412,7 +597,7 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 5, next retry ~1h)"}',
+          response_body_preview: '{"error":"upstream unavailable (attempt 5 -> retry ~1h)"}',
           latency_ms: 350,
           error_reason: 'http 503',
           attempted_at: new Date(Date.now() - 7 * 3_600_000).toISOString(),
@@ -428,7 +613,7 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 6, next retry ~6h)"}',
+          response_body_preview: '{"error":"upstream unavailable (attempt 6 -> retry ~6h)"}',
           latency_ms: 389,
           error_reason: 'http 503',
           attempted_at: new Date(Date.now() - 6 * 3_600_000).toISOString(),
@@ -444,10 +629,80 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"max attempts (7) exhausted -> moved to dead_letter"}',
+          response_body_preview: '{"error":"max attempts (7) exhausted -> dead_letter"}',
           latency_ms: 412,
           error_reason: 'http 503',
-          attempted_at: new Date(Date.now() - 60_000).toISOString(),
+          attempted_at: minsAgoIso(1),
+        },
+      ],
+    },
+    {
+      id: '66666666-6666-4666-8666-666666666603',
+      organization_id: DEMO_ORG_ID,
+      event_id: '77777777-7777-4777-8777-777777777703',
+      event_type: 'monitor.degraded',
+      endpoint_id: EP_PAGERDUTY,
+      endpoint_url: 'https://events.pagerduty.com/v2/enqueue',
+      status: 'retrying',
+      attempt_count: 2,
+      next_attempt_at: new Date(Date.now() + 24_000).toISOString(),
+      last_http_status: 429,
+      last_latency_ms: 145,
+      is_replay: false,
+      replayed_from_id: null,
+      created_at: minsAgoIso(4),
+      updated_at: minsAgoIso(3),
+      event: {
+        id: '77777777-7777-4777-8777-777777777703',
+        type: 'monitor.degraded',
+        payload: {
+          event_id: '77777777-7777-4777-8777-777777777703',
+          type: 'monitor.degraded',
+          api_version: '2026-01-01',
+          occurred_at: minsAgoIso(4),
+          organization_id: DEMO_ORG_ID,
+          environment: 'production',
+          data: {
+            monitor_id: MON_SEARCH,
+            monitor_name: 'Search & Catalog Edge',
+            latency_ms: 1840,
+            degraded_ms: 1200,
+          },
+        },
+        created_at: minsAgoIso(4),
+      },
+      attempts: [
+        {
+          id: 8,
+          attempt_number: 1,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666603',
+            'x-relaypulse-event': 'monitor.degraded',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 429,
+          response_headers: { 'retry-after': '10' },
+          response_body_preview: '{"status":"rate_limited","retry_in_sec":10}',
+          latency_ms: 112,
+          error_reason: 'http 429',
+          attempted_at: minsAgoIso(4),
+        },
+        {
+          id: 9,
+          attempt_number: 2,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666603',
+            'x-relaypulse-event': 'monitor.degraded',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 429,
+          response_headers: { 'retry-after': '30' },
+          response_body_preview: '{"status":"rate_limited","next_backoff":"30s +/- 20%"}',
+          latency_ms: 145,
+          error_reason: 'http 429',
+          attempted_at: minsAgoIso(3),
         },
       ],
     },
@@ -456,8 +711,8 @@ export class DemoApiClient {
       organization_id: DEMO_ORG_ID,
       event_id: '77777777-7777-4777-8777-777777777702',
       event_type: 'cert.expiring',
-      endpoint_id: '55555555-5555-4555-8555-555555555501',
-      endpoint_url: 'https://hooks.slack.example/services/demo',
+      endpoint_id: EP_SLACK,
+      endpoint_url: 'https://hooks.slack.com/services/T04ACME/B09OPS/demo',
       status: 'delivered',
       attempt_count: 1,
       next_attempt_at: daysAgoIso(1),
@@ -478,8 +733,8 @@ export class DemoApiClient {
           organization_id: DEMO_ORG_ID,
           environment: 'production',
           data: {
-            monitor_id: '22222222-2222-4222-8222-222222222204',
-            monitor_name: 'Auth JWKS Endpoint',
+            monitor_id: MON_AUTH,
+            monitor_name: 'Auth JWKS & OAuth2',
             target_url: 'https://auth.acme.dev/.well-known/jwks.json',
             days_remaining: 7,
             threshold_days: 7,
@@ -489,7 +744,7 @@ export class DemoApiClient {
       },
       attempts: [
         {
-          id: 8,
+          id: 10,
           attempt_number: 1,
           request_headers: {
             'content-type': 'application/json',
@@ -503,6 +758,59 @@ export class DemoApiClient {
           latency_ms: 64,
           error_reason: null,
           attempted_at: daysAgoIso(1),
+        },
+      ],
+    },
+    {
+      id: '66666666-6666-4666-8666-666666666604',
+      organization_id: DEMO_ORG_ID,
+      event_id: '77777777-7777-4777-8777-777777777704',
+      event_type: 'incident.acknowledged',
+      endpoint_id: EP_PAGERDUTY,
+      endpoint_url: 'https://events.pagerduty.com/v2/enqueue',
+      status: 'delivered',
+      attempt_count: 1,
+      next_attempt_at: minsAgoIso(25),
+      last_http_status: 200,
+      last_latency_ms: 71,
+      is_replay: true,
+      replayed_from_id: '66666666-6666-4666-8666-666666666600',
+      created_at: minsAgoIso(25),
+      updated_at: minsAgoIso(25),
+      event: {
+        id: '77777777-7777-4777-8777-777777777704',
+        type: 'incident.acknowledged',
+        payload: {
+          event_id: '77777777-7777-4777-8777-777777777704',
+          type: 'incident.acknowledged',
+          api_version: '2026-01-01',
+          occurred_at: minsAgoIso(25),
+          organization_id: DEMO_ORG_ID,
+          environment: 'production',
+          data: {
+            incident_id: '33333333-3333-4333-8333-333333333302',
+            monitor_id: MON_SEARCH,
+            acknowledged_by: 'oncall-sre@acme.dev',
+          },
+        },
+        created_at: minsAgoIso(25),
+      },
+      attempts: [
+        {
+          id: 11,
+          attempt_number: 1,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666604',
+            'x-relaypulse-event': 'incident.acknowledged',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 200,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"status":"accepted","replayed":true}',
+          latency_ms: 71,
+          error_reason: null,
+          attempted_at: minsAgoIso(25),
         },
       ],
     },
@@ -572,7 +880,7 @@ export class DemoApiClient {
         input.status === 'paused'
           ? 'paused'
           : input.status === 'active'
-            ? 'pending'
+            ? 'up'
             : prev.status,
       updated_at: new Date().toISOString(),
     };
@@ -586,27 +894,56 @@ export class DemoApiClient {
 
   async getMonitorMetrics(id: string, window: MetricsWindow = '24h'): Promise<MonitorMetrics> {
     const monitor = this.monitors.find((m) => m.id === id);
-    const isDeg = monitor?.status === 'degraded';
-    const base = isDeg ? 1650 : 145;
-    const count = window === '24h' ? 12 : 14;
-    const series: MetricsBucket[] = Array.from({ length: count }, (_, idx) => ({
-      bucket: new Date(Date.now() - (count - idx) * 3_600_000).toISOString(),
-      total_checks: 20,
-      successful_checks: idx === 5 ? 19 : 20,
-      uptime_pct: idx === 5 ? 95.0 : 100.0,
-      avg_latency_ms: Math.round(base + Math.sin(idx) * 35),
-      p95_latency_ms: Math.round(base * 1.45 + idx * 4),
-    }));
+    const base =
+      monitor?.status === 'degraded'
+        ? 1580
+        : monitor?.status === 'down'
+          ? 640
+          : id === MON_AUTH
+            ? 68
+            : id === MON_ORDERS
+              ? 94
+              : 132;
+    const windowMult = window === '24h' ? 1 : window === '7d' ? 7 : window === '30d' ? 30 : 90;
+    const count = window === '24h' ? 12 : window === '7d' ? 7 : 15;
+    const totalPerBucket = window === '24h' ? 60 : 120 * Math.max(1, Math.floor(windowMult / 7));
+
+    const series: MetricsBucket[] = Array.from({ length: count }, (_, idx) => {
+      const failed =
+        monitor?.status === 'down' && idx >= count - 2
+          ? Math.round(totalPerBucket * 0.45)
+          : idx === 5
+            ? 1
+            : 0;
+      const succ = totalPerBucket - failed;
+      const avg = Math.round(base + Math.sin(idx * 1.1) * (base * 0.14));
+      return {
+        bucket:
+          window === '24h'
+            ? new Date(Date.now() - (count - idx) * 2 * 3_600_000).toISOString()
+            : dayDate(count - 1 - idx),
+        total_checks: totalPerBucket,
+        successful_checks: succ,
+        uptime_pct: Number(((succ / totalPerBucket) * 100).toFixed(2)),
+        avg_latency_ms: avg,
+        p95_latency_ms: Math.round(avg * 1.48 + idx * 3),
+      };
+    });
+
+    const totalChecks = series.reduce((acc, b) => acc + b.total_checks, 0);
+    const successfulChecks = series.reduce((acc, b) => acc + b.successful_checks, 0);
+    const uptimePct = Number(((successfulChecks / totalChecks) * 100).toFixed(2));
+
     return {
       monitor_id: id,
       window,
-      total_checks: count * 20,
-      successful_checks: count * 20 - 1,
-      uptime_pct: 99.58,
+      total_checks: totalChecks,
+      successful_checks: successfulChecks,
+      uptime_pct: uptimePct,
       avg_latency_ms: base,
-      p50_latency_ms: base - 12,
-      p95_latency_ms: Math.round(base * 1.45),
-      p99_latency_ms: Math.round(base * 1.75),
+      p50_latency_ms: Math.round(base * 0.9),
+      p95_latency_ms: Math.round(base * 1.52),
+      p99_latency_ms: Math.round(base * 1.88),
       series,
     };
   }
@@ -629,7 +966,7 @@ export class DemoApiClient {
       ...this.incidents[idx],
       status: 'acknowledged',
       acknowledged_at: new Date().toISOString(),
-      acknowledged_by: 'demo-user',
+      acknowledged_by: 'demo-user@acme.dev',
     };
     this.incidents[idx] = updated;
     return updated;
@@ -645,7 +982,7 @@ export class DemoApiClient {
       id: crypto.randomUUID(),
       incident_id: id,
       organization_id: DEMO_ORG_ID,
-      author_id: 'demo-user',
+      author_id: 'demo-user@acme.dev',
       message: input.message,
       is_public: input.is_public ?? true,
       created_at: new Date().toISOString(),
@@ -858,16 +1195,18 @@ export class DemoApiClient {
         last_checked_at: m.last_checked_at,
         days: Array.from({ length: 90 }, (_, i) => {
           const daysAgo = 89 - i;
-          const avg = m.status === 'degraded' ? 1620 : 140;
-          const hadDip = daysAgo === 2 || daysAgo === 19;
+          const avg = m.status === 'degraded' ? 1580 : m.id === MON_AUTH ? 68 : 132;
+          const isDegradedDay = m.status === 'degraded' && daysAgo === 0;
+          const hadDip = daysAgo === 2 || daysAgo === 19 || daysAgo === 47;
+          const succ = isDegradedDay ? 1320 : hadDip ? 1433 : 1440;
           return {
             day: dayDate(daysAgo),
             total_checks: 1440,
-            successful_checks: hadDip ? 1433 : 1440,
-            uptime_pct: hadDip ? 99.51 : 100,
+            successful_checks: succ,
+            uptime_pct: Number(((succ / 1440) * 100).toFixed(2)),
             avg_latency_ms: avg,
-            p95_latency_ms: Math.round(avg * 1.45),
-            downtime_seconds: hadDip ? 420 : 0,
+            p95_latency_ms: Math.round(avg * 1.48),
+            downtime_seconds: isDegradedDay ? 1800 : hadDip ? 420 : 0,
           };
         }),
       })),

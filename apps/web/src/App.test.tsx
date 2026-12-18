@@ -63,7 +63,7 @@ describe('App shell and navigation', () => {
 
     expect(screen.getByRole('button', { name: 'Demo Mode: ON' })).toBeInTheDocument();
     expect(screen.getByTestId('connection-status')).toHaveTextContent('demo mode');
-    expect(await screen.findByText('Checkout API')).toBeInTheDocument();
+    expect(await screen.findByText('Checkout Payment API')).toBeInTheDocument();
   });
 
   test('opens Status Page when initial path is /status/:slug', () => {
