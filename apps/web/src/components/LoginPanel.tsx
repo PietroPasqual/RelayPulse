@@ -57,44 +57,60 @@ export function LoginPanel({ onSessionChange }: LoginPanelProps) {
 
   if (session) {
     return (
-      <div className="login-panel">
-        <span>Entrou como {session.user.email}</span>
-        <button type="button" onClick={() => void supabase?.auth.signOut()}>
-          Sair
-        </button>
+      <div className="connection-bar" aria-label="Sessão">
+        <div className="connection-field">
+          <span className="label">Conectado como</span>
+          <span>{session.user.email}</span>
+        </div>
+        <div className="connection-actions">
+          <button type="button" className="btn" onClick={() => void supabase?.auth.signOut()}>
+            Sair
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <form className="login-panel" onSubmit={submit}>
-      <input
-        type="email"
-        placeholder="E-mail"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        required
-        autoComplete="email"
-      />
-      <input
-        type="password"
-        placeholder="Senha"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        required
-        minLength={6}
-        autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-      />
-      <button type="submit" disabled={busy}>
-        {mode === 'signup' ? 'Criar conta' : 'Entrar'}
-      </button>
-      <button
-        type="button"
-        onClick={() => setMode(mode === 'signup' ? 'signin' : 'signup')}
-      >
-        {mode === 'signup' ? 'Já tenho conta' : 'Criar conta'}
-      </button>
-      {message && <p role="status">{message}</p>}
+    <form className="connection-bar" onSubmit={submit} aria-label="Entrar na conta">
+      <div className="connection-field">
+        <label htmlFor="login-email">E-mail</label>
+        <input
+          id="login-email"
+          className="input"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          autoComplete="email"
+        />
+      </div>
+      <div className="connection-field">
+        <label htmlFor="login-password">Senha</label>
+        <input
+          id="login-password"
+          className="input"
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          minLength={6}
+          autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+        />
+      </div>
+      <div className="connection-actions">
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {mode === 'signup' ? 'Criar conta' : 'Entrar'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setMode(mode === 'signup' ? 'signin' : 'signup')}
+        >
+          {mode === 'signup' ? 'Já tenho conta' : 'Criar conta'}
+        </button>
+      </div>
+      {message && <p role="status" className="login-message">{message}</p>}
     </form>
   );
 }
