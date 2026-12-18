@@ -1,0 +1,883 @@
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ApiClient, ApiRequestError } from '../api/client';
+import type {
+  CreateWebhookInput,
+  DeliveryStatus,
+  Env,
+  WebhookEndpointView,
+} from '../api/types';
+
+interface WebhooksPageProps {
+  client: ApiClient;
+  isConfigured?: boolean;
+}
+
+const EVENT_TYPES = [
+  'incident.opened',
+  'incident.acknowledged',
+  'incident.updated',
+  'incident.resolved',
+  'monitor.degraded',
+  'cert.expiring',
+  'webhook.test',
+] as const;
+
+const ENV_OPTIONS: Env[] = ['production', 'staging', 'development'];
+
+const DELIVERY_STATUS_OPTIONS: Array<{ value: 'all' | DeliveryStatus; label: string }> = [
+  { value: 'all', label: 'All statuses' },
+  { value: 'pending', label: 'pending' },
+  { value: 'delivering', label: 'delivering' },
+  { value: 'delivered', label: 'delivered' },
+  { value: 'retrying', label: 'retrying' },
+  { value: 'dead_letter', label: 'dead_letter' },
+];
+
+function webhookStatusBadge(status: string): string {
+  switch (status) {
+    case 'active':
+      return 'badge-emerald';
+    case 'auto_disabled':
+      return 'badge-rose';
+    case 'paused':
+    default:
+      return 'badge-zinc';
+  }
+}
+
+function deliveryStatusBadge(status: string): string {
+  switch (status) {
+    case 'delivered':
+      return 'badge-emerald';
+    case 'retrying':
+      return 'badge-amber';
+    case 'dead_letter':
+      return 'badge-rose';
+    case 'pending':
+    case 'delivering':
+      return 'badge-sky';
+    default:
+      return 'badge-zinc';
+  }
+}
+
+function formatError(err: unknown): string {
+  if (err instanceof ApiRequestError) {
+    return `${err.problem.title} (${err.status}): ${err.problem.detail}`;
+  }
+  if (err instanceof Error) return err.message;
+  return 'An unexpected error occurred.';
+}
+
+function formatMs(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  return `${Math.round(value)} ms`;
+}
+
+function formatTimestamp(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString();
+}
+
+function formatJson(value: unknown): string {
+  if (value === undefined || value === null) return '—';
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+interface SecretRevealState {
+  secret: string;
+  endpointUrl: string;
+  reason: 'created' | 'rotated';
+  graceUntil?: string | null;
+}
+
+export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps) {
+  const queryClient = useQueryClient();
+
+  // Endpoint create form state
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [url, setUrl] = useState('');
+  const [environment, setEnvironment] = useState<Env>('production');
+  const [subscribedEvents, setSubscribedEvents] = useState<string[]>([
+    'incident.opened',
+    'incident.resolved',
+    'webhook.test',
+  ]);
+
+  // One-time secret reveal & feedback banners
+  const [secretReveal, setSecretReveal] = useState<SecretRevealState | null>(null);
+  const [copiedSecret, setCopiedSecret] = useState(false);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Delivery Inspector state
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [eventTypeFilter, setEventTypeFilter] = useState<string>('all');
+  const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
+
+  const webhooksQuery = useQuery({
+    queryKey: ['webhooks'],
+    queryFn: () => client.getWebhooks(),
+    enabled: isConfigured,
+  });
+
+  const deliveriesQuery = useQuery({
+    queryKey: ['deliveries', statusFilter, eventTypeFilter],
+    queryFn: () =>
+      client.getDeliveries({
+        status: statusFilter === 'all' ? undefined : statusFilter,
+        event_type: eventTypeFilter === 'all' ? undefined : eventTypeFilter,
+      }),
+    enabled: isConfigured,
+  });
+
+  const deliveryDetailQuery = useQuery({
+    queryKey: ['delivery', selectedDeliveryId],
+    queryFn: () => client.getDelivery(selectedDeliveryId!),
+    enabled: isConfigured && Boolean(selectedDeliveryId),
+  });
+
+  const createWebhookMutation = useMutation({
+    mutationFn: (input: CreateWebhookInput) => client.createWebhook(input),
+    onSuccess: (created) => {
+      setActionError(null);
+      setSecretReveal({
+        secret: created.secret,
+        endpointUrl: created.url,
+        reason: 'created',
+      });
+      setCopiedSecret(false);
+      setUrl('');
+      setShowCreateForm(false);
+      void queryClient.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+    onError: (err) => setActionError(formatError(err)),
+  });
+
+  const patchWebhookMutation = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'active' | 'paused' }) =>
+      client.patchWebhook(id, { status }),
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+    onError: (err) => setActionError(formatError(err)),
+  });
+
+  const deleteWebhookMutation = useMutation({
+    mutationFn: (id: string) => client.deleteWebhook(id),
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+    onError: (err) => setActionError(formatError(err)),
+  });
+
+  const rotateSecretMutation = useMutation({
+    mutationFn: (ep: WebhookEndpointView) => client.rotateWebhookSecret(ep.id),
+    onSuccess: (res, ep) => {
+      setActionError(null);
+      setSecretReveal({
+        secret: res.secret,
+        endpointUrl: ep.url,
+        reason: 'rotated',
+        graceUntil: res.secret_grace_until,
+      });
+      setCopiedSecret(false);
+      void queryClient.invalidateQueries({ queryKey: ['webhooks'] });
+    },
+    onError: (err) => setActionError(formatError(err)),
+  });
+
+  const testWebhookMutation = useMutation({
+    mutationFn: (ep: WebhookEndpointView) => client.testWebhook(ep.id),
+    onSuccess: (res, ep) => {
+      setActionError(null);
+      setInfoMessage(`Sent webhook.test to ${ep.url} (delivery ${res.delivery_id}).`);
+      setSelectedDeliveryId(res.delivery_id);
+      void queryClient.invalidateQueries({ queryKey: ['deliveries'] });
+    },
+    onError: (err) => setActionError(formatError(err)),
+  });
+
+  const replayDeliveryMutation = useMutation({
+    mutationFn: (deliveryId: string) => client.replayDelivery(deliveryId),
+    onSuccess: (replayed) => {
+      setActionError(null);
+      setInfoMessage(`Enqueued replay delivery ${replayed.id}.`);
+      setSelectedDeliveryId(replayed.id);
+      void queryClient.invalidateQueries({ queryKey: ['deliveries'] });
+    },
+    onError: (err) => setActionError(formatError(err)),
+  });
+
+  const bulkReplayMutation = useMutation({
+    mutationFn: () =>
+      client.bulkReplayDeliveries({
+        event_type: eventTypeFilter === 'all' ? undefined : eventTypeFilter,
+      }),
+    onSuccess: (res) => {
+      setActionError(null);
+      setInfoMessage(`Bulk replay enqueued ${res.enqueued_count} dead-letter deliveries.`);
+      void queryClient.invalidateQueries({ queryKey: ['deliveries'] });
+    },
+    onError: (err) => setActionError(formatError(err)),
+  });
+
+  function toggleEvent(eventName: string) {
+    setSubscribedEvents((prev) =>
+      prev.includes(eventName) ? prev.filter((e) => e !== eventName) : [...prev, eventName],
+    );
+  }
+
+  function handleCreateSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!url.trim() || subscribedEvents.length === 0) return;
+    createWebhookMutation.mutate({
+      environment,
+      url: url.trim(),
+      subscribed_events: subscribedEvents,
+    });
+  }
+
+  async function handleCopySecret() {
+    if (!secretReveal) return;
+    try {
+      await navigator.clipboard?.writeText(secretReveal.secret);
+      setCopiedSecret(true);
+    } catch {
+      // Clipboard API may be unavailable in test/non-HTTPS environments
+    }
+  }
+
+  const webhooks = webhooksQuery.data?.items ?? [];
+  const deliveries = deliveriesQuery.data?.items ?? [];
+  const deliveryDetail = deliveryDetailQuery.data ?? null;
+
+  return (
+    <section aria-label="Webhooks & Inspector">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Webhooks &amp; Inspector</h1>
+          <p className="page-subtitle">
+            Signed event endpoints, delivery attempts, and single or bulk replay.
+          </p>
+        </div>
+        {isConfigured && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setShowCreateForm((prev) => !prev)}
+          >
+            {showCreateForm ? <X size={15} /> : <Plus size={15} />}
+            {showCreateForm ? 'Cancel' : 'New Webhook'}
+          </button>
+        )}
+      </div>
+
+      {!isConfigured && (
+        <div className="empty-state">
+          Set an <strong>Org ID</strong> and <strong>Bearer Token</strong> in the connection bar
+          above to manage webhooks and inspect deliveries.
+        </div>
+      )}
+
+      {isConfigured && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {actionError && (
+            <div className="alert-error" role="alert">
+              {actionError}
+            </div>
+          )}
+
+          {infoMessage && (
+            <div
+              className="banner-info"
+              role="status"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <span>{infoMessage}</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setInfoMessage(null)}
+                aria-label="Dismiss notice"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
+          {secretReveal && (
+            <div className="banner-secret" role="status" aria-label="Signing Secret">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                }}
+              >
+                <strong style={{ color: 'var(--emerald-text)' }}>
+                  {secretReveal.reason === 'created'
+                    ? 'Webhook Endpoint Created — One-Time Signing Secret'
+                    : 'Secret Rotated — New One-Time Signing Secret'}
+                </strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setSecretReveal(null)}
+                  aria-label="Dismiss secret"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                Copy this HMAC secret for <code className="mono">{secretReveal.endpointUrl}</code>{' '}
+                now — it will not be shown again.
+                {secretReveal.graceUntil && (
+                  <> Previous secret remains valid until {formatTimestamp(secretReveal.graceUntil)}.</>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <code
+                  className="mono"
+                  data-testid="webhook-secret-value"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--emerald-border)',
+                    color: 'var(--text-primary)',
+                    fontSize: 13,
+                  }}
+                >
+                  {secretReveal.secret}
+                </code>
+                <button type="button" className="btn btn-sm" onClick={handleCopySecret}>
+                  {copiedSecret ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedSecret ? 'Copied' : 'Copy Secret'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {showCreateForm && (
+            <form className="card" onSubmit={handleCreateSubmit} aria-label="Create Webhook Form">
+              <p className="card-title">Create Webhook Endpoint</p>
+              <div className="form-grid">
+                <div className="field" style={{ gridColumn: 'span 2' }}>
+                  <label htmlFor="webhook-url">Endpoint URL</label>
+                  <input
+                    id="webhook-url"
+                    className="input"
+                    type="url"
+                    placeholder="https://example.com/webhooks/relaypulse"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="webhook-env">Environment</label>
+                  <select
+                    id="webhook-env"
+                    className="select"
+                    value={environment}
+                    onChange={(e) => setEnvironment(e.target.value as Env)}
+                  >
+                    {ENV_OPTIONS.map((env) => (
+                      <option key={env} value={env}>
+                        {env}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="field" style={{ marginTop: 12 }}>
+                <label>Subscribed Events</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                  {EVENT_TYPES.map((evt) => (
+                    <label key={evt} className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={subscribedEvents.includes(evt)}
+                        onChange={() => toggleEvent(evt)}
+                      />
+                      <code className="mono">{evt}</code>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    createWebhookMutation.isPending ||
+                    !url.trim() ||
+                    subscribedEvents.length === 0
+                  }
+                >
+                  {createWebhookMutation.isPending ? 'Creating…' : 'Create Endpoint'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Webhook Endpoints Table */}
+          <div className="card">
+            <p className="card-title">Webhook Endpoints</p>
+            {webhooksQuery.isLoading && (
+              <div className="empty-state">Loading webhook endpoints…</div>
+            )}
+            {webhooksQuery.isError && (
+              <div className="alert-error">{formatError(webhooksQuery.error)}</div>
+            )}
+            {!webhooksQuery.isLoading && !webhooksQuery.isError && webhooks.length === 0 && (
+              <div className="empty-state">No webhook endpoints configured yet.</div>
+            )}
+            {webhooks.length > 0 && (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Endpoint</th>
+                      <th>Env</th>
+                      <th>Status</th>
+                      <th>Subscribed Events</th>
+                      <th>DLQ</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {webhooks.map((ep) => {
+                      const canEnable = ep.status === 'paused' || ep.status === 'auto_disabled';
+                      return (
+                        <tr key={ep.id}>
+                          <td>
+                            <code className="mono">{ep.url}</code>
+                          </td>
+                          <td>
+                            <code className="mono">{ep.environment}</code>
+                          </td>
+                          <td>
+                            <span className={`badge ${webhookStatusBadge(ep.status)}`}>
+                              {ep.status}
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                              {ep.subscribed_events.map((evt) => (
+                                <span key={evt} className="badge badge-zinc">
+                                  {evt}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="mono">{ep.consecutive_dlq_count}</td>
+                          <td>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => testWebhookMutation.mutate(ep)}
+                                disabled={testWebhookMutation.isPending}
+                                title="Send webhook.test event"
+                              >
+                                <Send size={12} />
+                                Test
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => rotateSecretMutation.mutate(ep)}
+                                disabled={rotateSecretMutation.isPending}
+                                title="Rotate signing secret"
+                              >
+                                <KeyRound size={12} />
+                                Rotate Secret
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() =>
+                                  patchWebhookMutation.mutate({
+                                    id: ep.id,
+                                    status: canEnable ? 'active' : 'paused',
+                                  })
+                                }
+                                disabled={patchWebhookMutation.isPending}
+                              >
+                                {canEnable ? <Play size={12} /> : <Pause size={12} />}
+                                {ep.status === 'auto_disabled'
+                                  ? 'Re-enable'
+                                  : canEnable
+                                    ? 'Enable'
+                                    : 'Pause'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                onClick={() => deleteWebhookMutation.mutate(ep.id)}
+                                disabled={deleteWebhookMutation.isPending}
+                                aria-label={`Delete ${ep.url}`}
+                              >
+                                <Trash2 size={12} />
+                                Delete
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Delivery Inspector Section */}
+          <div className="card">
+            <div className="page-header" style={{ marginBottom: 14 }}>
+              <div>
+                <p className="card-title" style={{ marginBottom: 4 }}>
+                  Delivery Inspector
+                </p>
+                <p className="page-subtitle" style={{ margin: 0 }}>
+                  Inspect delivery attempts, masked request headers, response previews, and replay
+                  failures.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => bulkReplayMutation.mutate()}
+                disabled={bulkReplayMutation.isPending}
+              >
+                <RotateCcw size={14} />
+                {bulkReplayMutation.isPending ? 'Replaying…' : 'Bulk Replay Dead-Letter'}
+              </button>
+            </div>
+
+            <div className="filters-bar">
+              <div className="filter-group">
+                <label htmlFor="delivery-status-filter">Status</label>
+                <select
+                  id="delivery-status-filter"
+                  className="select"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                >
+                  {DELIVERY_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label htmlFor="delivery-event-filter">Event Type</label>
+                <select
+                  id="delivery-event-filter"
+                  className="select"
+                  value={eventTypeFilter}
+                  onChange={(e) => setEventTypeFilter(e.target.value)}
+                >
+                  <option value="all">All events</option>
+                  {EVENT_TYPES.map((evt) => (
+                    <option key={evt} value={evt}>
+                      {evt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {deliveriesQuery.isLoading && <div className="empty-state">Loading deliveries…</div>}
+            {deliveriesQuery.isError && (
+              <div className="alert-error">{formatError(deliveriesQuery.error)}</div>
+            )}
+
+            {!deliveriesQuery.isLoading && !deliveriesQuery.isError && (
+              <div className="split-layout">
+                <div>
+                  {deliveries.length === 0 ? (
+                    <div className="empty-state">
+                      No deliveries match the current filters.
+                    </div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>Status</th>
+                            <th>Event</th>
+                            <th>Attempts</th>
+                            <th>HTTP</th>
+                            <th>Latency</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {deliveries.map((del) => {
+                            const isSelected = del.id === selectedDeliveryId;
+                            return (
+                              <tr
+                                key={del.id}
+                                className={isSelected ? 'row-selected' : undefined}
+                              >
+                                <td>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <span className={`badge ${deliveryStatusBadge(del.status)}`}>
+                                      {del.status}
+                                    </span>
+                                    {del.is_replay && (
+                                      <span className="badge badge-sky">replay</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td>
+                                  <div className="mono" style={{ fontSize: 12.5 }}>
+                                    {del.event_type}
+                                  </div>
+                                  <div
+                                    className="mono"
+                                    style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                                  >
+                                    {del.endpoint_url}
+                                  </div>
+                                </td>
+                                <td className="mono">{del.attempt_count}</td>
+                                <td className="mono">{del.last_http_status ?? '—'}</td>
+                                <td className="mono">{formatMs(del.last_latency_ms)}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => setSelectedDeliveryId(del.id)}
+                                  >
+                                    Inspect
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Delivery Detail Inspector Panel */}
+                <div className="card" style={{ background: 'var(--bg-elevated)' }}>
+                  {!selectedDeliveryId && (
+                    <div className="empty-state">
+                      Select a delivery to inspect its event payload and attempt history.
+                    </div>
+                  )}
+
+                  {selectedDeliveryId && deliveryDetailQuery.isLoading && (
+                    <div className="empty-state">Loading delivery details…</div>
+                  )}
+
+                  {selectedDeliveryId && deliveryDetailQuery.isError && (
+                    <div className="alert-error">{formatError(deliveryDetailQuery.error)}</div>
+                  )}
+
+                  {deliveryDetail && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                        }}
+                      >
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span className={`badge ${deliveryStatusBadge(deliveryDetail.status)}`}>
+                              {deliveryDetail.status}
+                            </span>
+                            {deliveryDetail.is_replay && (
+                              <span className="badge badge-sky">replay</span>
+                            )}
+                            <code className="mono" style={{ fontSize: 12 }}>
+                              {deliveryDetail.event_type}
+                            </code>
+                          </div>
+                          <div
+                            className="mono"
+                            style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}
+                          >
+                            ID: {deliveryDetail.id}
+                            {deliveryDetail.replayed_from_id && (
+                              <> · Replayed from {deliveryDetail.replayed_from_id}</>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => replayDeliveryMutation.mutate(deliveryDetail.id)}
+                          disabled={replayDeliveryMutation.isPending}
+                        >
+                          <RotateCcw size={13} />
+                          {replayDeliveryMutation.isPending ? 'Replaying…' : 'Replay Delivery'}
+                        </button>
+                      </div>
+
+                      <div>
+                        <p className="card-title" style={{ marginBottom: 6 }}>
+                          Event Payload
+                        </p>
+                        <pre className="code-block">{formatJson(deliveryDetail.event.payload)}</pre>
+                      </div>
+
+                      <div>
+                        <p className="card-title" style={{ marginBottom: 8 }}>
+                          Attempts ({deliveryDetail.attempts.length})
+                        </p>
+                        {deliveryDetail.attempts.length === 0 ? (
+                          <div className="empty-state">No delivery attempts recorded yet.</div>
+                        ) : (
+                          <div className="timeline">
+                            {deliveryDetail.attempts.map((attempt) => (
+                              <div key={attempt.id} className="timeline-item">
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    marginBottom: 8,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <strong className="mono">
+                                      Attempt #{attempt.attempt_number}
+                                    </strong>
+                                    {attempt.response_status !== null && (
+                                      <span
+                                        className={`badge ${
+                                          attempt.response_status >= 200 &&
+                                          attempt.response_status < 300
+                                            ? 'badge-emerald'
+                                            : 'badge-rose'
+                                        }`}
+                                      >
+                                        HTTP {attempt.response_status}
+                                      </span>
+                                    )}
+                                    <span className="mono" style={{ fontSize: 12 }}>
+                                      {formatMs(attempt.latency_ms)}
+                                    </span>
+                                  </div>
+                                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                    {formatTimestamp(attempt.attempted_at)}
+                                  </span>
+                                </div>
+
+                                {attempt.error_reason && (
+                                  <div
+                                    className="alert-error"
+                                    style={{ marginBottom: 8, padding: '8px 10px', fontSize: 12 }}
+                                  >
+                                    {attempt.error_reason}
+                                  </div>
+                                )}
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                  <div>
+                                    <div
+                                      className="mono"
+                                      style={{
+                                        fontSize: 11,
+                                        color: 'var(--text-muted)',
+                                        marginBottom: 4,
+                                      }}
+                                    >
+                                      Request Headers
+                                    </div>
+                                    <pre className="code-block">
+                                      {formatJson(attempt.request_headers)}
+                                    </pre>
+                                  </div>
+
+                                  {attempt.response_headers && (
+                                    <div>
+                                      <div
+                                        className="mono"
+                                        style={{
+                                          fontSize: 11,
+                                          color: 'var(--text-muted)',
+                                          marginBottom: 4,
+                                        }}
+                                      >
+                                        Response Headers
+                                      </div>
+                                      <pre className="code-block">
+                                        {formatJson(attempt.response_headers)}
+                                      </pre>
+                                    </div>
+                                  )}
+
+                                  {attempt.response_body_preview !== null && (
+                                    <div>
+                                      <div
+                                        className="mono"
+                                        style={{
+                                          fontSize: 11,
+                                          color: 'var(--text-muted)',
+                                          marginBottom: 4,
+                                        }}
+                                      >
+                                        Response Body Preview
+                                      </div>
+                                      <pre className="code-block">
+                                        {attempt.response_body_preview || '(empty)'}
+                                      </pre>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

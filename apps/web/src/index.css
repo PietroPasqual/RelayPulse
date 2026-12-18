@@ -601,3 +601,105 @@ pre,
     padding: 16px;
   }
 }
+
+/* Secret Reveal & Info Banners */
+.banner-secret {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--emerald-bg);
+  border: 1px solid var(--emerald-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.banner-info {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border);
+  color: var(--sky-text);
+  font-size: 13px;
+}
+
+.code-block {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+/* Public Status Banner & 90-Day Uptime Bars */
+.status-banner {
+  padding: 16px 20px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.status-banner-operational {
+  background: var(--emerald-bg);
+  border-color: var(--emerald-border);
+  color: var(--emerald-text);
+}
+
+.status-banner-degraded {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
+.status-banner-outage {
+  background: var(--rose-bg);
+  border-color: var(--rose-border);
+  color: var(--rose-text);
+}
+
+.uptime-bars {
+  display: grid;
+  grid-template-columns: repeat(90, minmax(2px, 1fr));
+  gap: 2px;
+  align-items: stretch;
+  height: 28px;
+}
+
+.uptime-bar {
+  border-radius: 2px;
+  min-width: 2px;
+  transition: transform 0.1s ease, opacity 0.1s ease;
+}
+
+.uptime-bar:hover {
+  transform: scaleY(1.12);
+  opacity: 0.9;
+}
+
+.uptime-bar-emerald {
+  background-color: #10b981;
+}
+
+.uptime-bar-amber {
+  background-color: #f59e0b;
+}
+
+.uptime-bar-rose {
+  background-color: #f43f5e;
+}
+
+.uptime-bar-muted {
+  background-color: var(--bg-hover);
+}
+

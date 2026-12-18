@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiClient } from './api/client';
 import { Layout, type ConnectionSettings, type NavTab } from './components/Layout';
+import { ChaosPage } from './pages/ChaosPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { MonitorsPage } from './pages/MonitorsPage';
+import { PublicStatusPage } from './pages/PublicStatusPage';
+import { WebhooksPage } from './pages/WebhooksPage';
 
 const STORAGE_KEY = 'relaypulse.connection';
 
@@ -91,61 +94,19 @@ export default function App() {
         )}
 
         {activeTab === 'webhooks' && (
-          <section aria-label="Webhooks & Inspector">
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">Webhooks &amp; Inspector</h1>
-                <p className="page-subtitle">
-                  Signed event endpoints, delivery attempts, and single or bulk replay.
-                </p>
-              </div>
-            </div>
-            <div className="card">
-              <p className="card-title">Endpoints &amp; Deliveries</p>
-              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-                Manage webhook subscriptions, rotate HMAC secrets, and replay dead-lettered deliveries.
-              </p>
-            </div>
-          </section>
+          <WebhooksPage client={client} isConfigured={isConfigured} />
         )}
 
         {activeTab === 'chaos' && (
-          <section aria-label="Chaos Demo">
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">Chaos Demo</h1>
-                <p className="page-subtitle">
-                  Test live webhook delivery behavior against healthy, flaky, slow, and down receivers.
-                </p>
-              </div>
-            </div>
-            <div className="card">
-              <p className="card-title">Interactive Chaos Receiver</p>
-              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-                Exercise <code className="mono">/api/demo/receiver/{'{mode}'}</code> modes directly from the browser.
-              </p>
-            </div>
-          </section>
+          <ChaosPage client={client} baseUrl={settings.baseUrl} />
         )}
 
         {activeTab === 'status' && (
-          <section aria-label="Status Page">
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">Status Page</h1>
-                <p className="page-subtitle">
-                  Public 90-day uptime bars and incident updates for{' '}
-                  <code className="mono">/status/{statusSlug}</code>.
-                </p>
-              </div>
-            </div>
-            <div className="card">
-              <p className="card-title">Public Status Preview</p>
-              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-                Viewing status slug: <code className="mono">{statusSlug}</code>
-              </p>
-            </div>
-          </section>
+          <PublicStatusPage
+            client={client}
+            slug={statusSlug}
+            onChangeSlug={setStatusSlug}
+          />
         )}
       </Layout>
     </QueryClientProvider>
