@@ -92,6 +92,7 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
         status: statusFilter === 'all' ? undefined : statusFilter,
       }),
     enabled: isConfigured,
+    refetchInterval: 30_000,
   });
 
   const detailQuery = useQuery({
