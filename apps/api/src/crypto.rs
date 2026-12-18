@@ -57,12 +57,11 @@ impl HeaderCipher {
         Ok(Self { cipher })
     }
 
-    pub fn encrypt(&self, headers: &BTreeMap<String, String>) -> Result<Vec<u8>, CryptoError> {
-        let plaintext = serde_json::to_vec(headers)?;
+    fn encrypt_bytes(&self, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let ciphertext = self
             .cipher
-            .encrypt(&nonce, plaintext.as_ref())
+            .encrypt(&nonce, plaintext)
             .map_err(|_| CryptoError::EncryptionFailed)?;
 
         let mut out = Vec::with_capacity(1 + NONCE_LEN + ciphertext.len());
@@ -72,7 +71,7 @@ impl HeaderCipher {
         Ok(out)
     }
 
-    pub fn decrypt(&self, blob: &[u8]) -> Result<BTreeMap<String, String>, CryptoError> {
+    fn decrypt_bytes(&self, blob: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let Some((&version, rest)) = blob.split_first() else {
             return Err(CryptoError::TruncatedBlob);
         };
@@ -84,11 +83,28 @@ impl HeaderCipher {
         }
         let (nonce_bytes, ciphertext) = rest.split_at(NONCE_LEN);
         let nonce = Nonce::from_slice(nonce_bytes);
-        let plaintext = self
-            .cipher
+        self.cipher
             .decrypt(nonce, ciphertext)
-            .map_err(|_| CryptoError::DecryptionFailed)?;
+            .map_err(|_| CryptoError::DecryptionFailed)
+    }
+
+    pub fn encrypt(&self, headers: &BTreeMap<String, String>) -> Result<Vec<u8>, CryptoError> {
+        let plaintext = serde_json::to_vec(headers)?;
+        self.encrypt_bytes(&plaintext)
+    }
+
+    pub fn decrypt(&self, blob: &[u8]) -> Result<BTreeMap<String, String>, CryptoError> {
+        let plaintext = self.decrypt_bytes(blob)?;
         let headers = serde_json::from_slice(&plaintext)?;
         Ok(headers)
+    }
+
+    pub fn encrypt_secret(&self, secret: &str) -> Result<Vec<u8>, CryptoError> {
+        self.encrypt_bytes(secret.as_bytes())
+    }
+
+    pub fn decrypt_secret(&self, blob: &[u8]) -> Result<String, CryptoError> {
+        let plaintext = self.decrypt_bytes(blob)?;
+        String::from_utf8(plaintext).map_err(|_| CryptoError::DecryptionFailed)
     }
 }

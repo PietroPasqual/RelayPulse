@@ -15,6 +15,7 @@ use crate::{
     db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
     rbac::{can, Action, Env},
+    webhook_events::emit_event,
     ApiError, AppState,
 };
 
@@ -285,6 +286,34 @@ async fn ack_incident(
             .await
             .map_err(|e| internal("ack incident", e))?;
 
+            let monitor_id: Uuid = updated.get("monitor_id");
+            let env_raw: String = sqlx::query_scalar(
+                "SELECT environment FROM monitors WHERE organization_id = $1 AND id = $2",
+            )
+            .bind(ctx.org_id)
+            .bind(monitor_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| internal("fetch monitor environment", e))?;
+            let env: Env = env_raw.parse().map_err(|_| {
+                tracing::error!("unknown environment value in monitors");
+                ApiError::Internal
+            })?;
+
+            emit_event(
+                &mut tx,
+                ctx.org_id,
+                env,
+                "incident.acknowledged",
+                json!({
+                    "incident_id": incident_id,
+                    "monitor_id": monitor_id,
+                    "acknowledged_by": ctx.user_id,
+                }),
+            )
+            .await
+            .map_err(|e| internal("emit incident.acknowledged", e))?;
+
             tx.commit().await.map_err(|e| internal("commit", e))?;
             Ok(Json(row_to_view(&updated)))
         }
@@ -325,17 +354,24 @@ async fn post_update(
         .await
         .map_err(|e| internal("begin", e))?;
 
-    let exists: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM incidents WHERE organization_id = $1 AND id = $2",
+    let incident_meta: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT i.monitor_id, m.environment \
+         FROM incidents i \
+         JOIN monitors m ON m.id = i.monitor_id \
+         WHERE i.organization_id = $1 AND i.id = $2",
     )
     .bind(ctx.org_id)
     .bind(incident_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal("check incident", e))?;
-    if exists.is_none() {
+    let Some((monitor_id, env_raw)) = incident_meta else {
         return Err(ApiError::NotFound);
-    }
+    };
+    let env: Env = env_raw.parse().map_err(|_| {
+        tracing::error!("unknown environment value in monitors");
+        ApiError::Internal
+    })?;
 
     let row = sqlx::query(&format!(
         "INSERT INTO incident_updates (incident_id, organization_id, author_id, message, is_public) \
@@ -350,6 +386,24 @@ async fn post_update(
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| internal("insert incident update", e))?;
+
+    let update_id: Uuid = row.get("id");
+    emit_event(
+        &mut tx,
+        ctx.org_id,
+        env,
+        "incident.updated",
+        json!({
+            "incident_id": incident_id,
+            "monitor_id": monitor_id,
+            "update_id": update_id,
+            "author_id": ctx.user_id,
+            "message": message,
+            "is_public": is_public,
+        }),
+    )
+    .await
+    .map_err(|e| internal("emit incident.updated", e))?;
 
     tx.commit().await.map_err(|e| internal("commit", e))?;
     Ok((StatusCode::CREATED, Json(row_to_update_view(&row))))
