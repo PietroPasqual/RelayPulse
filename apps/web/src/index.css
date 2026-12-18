@@ -469,7 +469,12 @@ pre,
   }
 
   .cell-truncate {
-    max-width: 140px;
+    max-width: 96px;
+  }
+
+  .btn-sm {
+    padding: 3px 6px;
+    font-size: 11px;
   }
 }
 
@@ -595,7 +600,7 @@ pre,
   color: var(--emerald-text);
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 1440px) {
   .split-layout {
     grid-template-columns: minmax(0, 1fr);
   }

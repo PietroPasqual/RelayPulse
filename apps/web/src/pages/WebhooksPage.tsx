@@ -650,7 +650,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                                 className={isSelected ? 'row-selected' : undefined}
                               >
                                 <td>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
                                     <span className={`badge ${deliveryStatusBadge(del.status)}`}>
                                       {del.status}
                                     </span>
@@ -660,7 +660,11 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                                   </div>
                                 </td>
                                 <td>
-                                  <div className="mono" style={{ fontSize: 12.5 }}>
+                                  <div
+                                    className="mono cell-truncate"
+                                    title={del.event_type}
+                                    style={{ fontSize: 12 }}
+                                  >
                                     {del.event_type}
                                   </div>
                                   <div
