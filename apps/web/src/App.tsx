@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiClient } from './api/client';
 import { Layout, type ConnectionSettings, type NavTab } from './components/Layout';
+import { IncidentsPage } from './pages/IncidentsPage';
+import { MonitorsPage } from './pages/MonitorsPage';
 
 const STORAGE_KEY = 'relaypulse.connection';
 
@@ -70,8 +72,7 @@ export default function App() {
   }, []);
 
   const client = useMemo(() => new ApiClient(settings), [settings]);
-  // Keep client reference ready for child pages in Tasks 5 & 6
-  void client;
+  const isConfigured = Boolean(settings.orgId.trim());
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -82,41 +83,11 @@ export default function App() {
         onUpdateSettings={setSettings}
       >
         {activeTab === 'monitors' && (
-          <section aria-label="Monitors">
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">Monitors</h1>
-                <p className="page-subtitle">
-                  HTTP uptime checks, latency percentiles, and SLA metrics.
-                </p>
-              </div>
-            </div>
-            <div className="card">
-              <p className="card-title">Monitors Overview</p>
-              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-                Configure your Org ID and Bearer Token above to inspect and manage monitors.
-              </p>
-            </div>
-          </section>
+          <MonitorsPage client={client} isConfigured={isConfigured} />
         )}
 
         {activeTab === 'incidents' && (
-          <section aria-label="Incidents">
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">Incidents</h1>
-                <p className="page-subtitle">
-                  Active outages, acknowledgements, and timeline updates.
-                </p>
-              </div>
-            </div>
-            <div className="card">
-              <p className="card-title">Incident Timeline</p>
-              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-                Track open, acknowledged, and resolved incidents with MTTR metrics.
-              </p>
-            </div>
-          </section>
+          <IncidentsPage client={client} isConfigured={isConfigured} />
         )}
 
         {activeTab === 'webhooks' && (
