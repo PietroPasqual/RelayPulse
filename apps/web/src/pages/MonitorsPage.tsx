@@ -96,6 +96,7 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
         status: statusFilter === 'all' ? undefined : statusFilter,
       }),
     enabled: isConfigured,
+    refetchInterval: 30_000,
   });
 
   const monitors = monitorsQuery.data?.items ?? [];
@@ -105,6 +106,7 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
     queryKey: ['monitor-metrics', selectedMonitorId, metricsWindow],
     queryFn: () => client.getMonitorMetrics(selectedMonitorId!, metricsWindow),
     enabled: isConfigured && Boolean(selectedMonitorId),
+    refetchInterval: 30_000,
   });
 
   const createMutation = useMutation({
