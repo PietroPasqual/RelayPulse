@@ -1,3 +1,4 @@
+pub mod incidents;
 pub mod members;
 pub mod monitors;
 pub mod orgs;
@@ -11,4 +12,5 @@ pub fn router() -> Router<AppState> {
         .merge(orgs::router())
         .merge(members::router())
         .merge(monitors::router())
+        .merge(incidents::router())
 }
