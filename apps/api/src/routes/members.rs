@@ -21,7 +21,10 @@ use crate::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/orgs/{org_id}/members", get(list_members))
+        .route(
+            "/api/v1/orgs/{org_id}/members",
+            get(list_members).post(add_member),
+        )
         .route(
             "/api/v1/orgs/{org_id}/members/{user_id}",
             patch(change_role).delete(remove_member),
@@ -82,6 +85,78 @@ async fn list_members(
         })
         .collect();
     Ok(Json(json!({ "items": items, "next_cursor": next_cursor })))
+}
+
+#[derive(Deserialize)]
+struct AddMember {
+    user_id: Uuid,
+    role: String,
+}
+
+/// Adds an existing user (by id) to the organization. Only an Owner may grant
+/// the owner role. Re-adding an existing member is a 409, not an upsert, so
+/// role changes keep going through PATCH.
+async fn add_member(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path(_org): Path<String>,
+    ApiJson(body): ApiJson<AddMember>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    if !can(ctx.role, Action::MemberManage, Env::Production) {
+        return Err(ApiError::Forbidden);
+    }
+    let new_role: Role = body
+        .role
+        .parse()
+        .map_err(|_| ApiError::BadRequest("unknown role".to_string()))?;
+    let actor_is_owner = ctx.role == Role::Owner;
+    if !actor_is_owner && new_role == Role::Owner {
+        return Err(ApiError::Forbidden);
+    }
+
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
+    lock_org(&mut tx, ctx.org_id, "FOR SHARE").await?;
+    let inserted = sqlx::query(
+        "INSERT INTO organization_members (organization_id, user_id, role, invited_by) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (organization_id, user_id) DO NOTHING",
+    )
+    .bind(ctx.org_id)
+    .bind(body.user_id)
+    .bind(new_role.to_string())
+    .bind(ctx.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(map_write_error)?;
+    if inserted.rows_affected() == 0 {
+        return Err(ApiError::Conflict("user is already a member".to_string()));
+    }
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "MEMBER_ADD",
+            resource_type: "organization_member",
+            resource_id: body.user_id.to_string(),
+            ip_address: None,
+            before_state: None,
+            after_state: Some(json!({ "user_id": body.user_id, "role": new_role.to_string() })),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit member add", e))?;
+    tx.commit().await.map_err(|e| internal("commit", e))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "organization_id": ctx.org_id,
+            "user_id": body.user_id,
+            "role": new_role.to_string(),
+        })),
+    ))
 }
 
 fn parse_user_id(raw: &str) -> Result<Uuid, ApiError> {
