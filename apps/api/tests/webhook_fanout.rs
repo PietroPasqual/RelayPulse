@@ -67,7 +67,9 @@ fn up_result() -> CheckResult {
         http_status: Some(200),
         latency_ms: Some(42),
         dns_ms: Some(5),
+        tls_ms: None,
         ttfb_ms: Some(30),
+        cert_days_remaining: None,
         error_code: None,
         error_message: None,
     }
@@ -79,7 +81,9 @@ fn degraded_result() -> CheckResult {
         http_status: Some(200),
         latency_ms: Some(2500),
         dns_ms: Some(5),
+        tls_ms: None,
         ttfb_ms: Some(2450),
+        cert_days_remaining: None,
         error_code: None,
         error_message: None,
     }
@@ -91,7 +95,9 @@ fn http_fail_result(code: u16) -> CheckResult {
         http_status: Some(code),
         latency_ms: Some(120),
         dns_ms: Some(5),
+        tls_ms: None,
         ttfb_ms: Some(110),
+        cert_days_remaining: None,
         error_code: Some("http_status"),
         error_message: Some(format!("unexpected status {code}")),
     }

@@ -41,7 +41,9 @@ fn up_result() -> CheckResult {
         http_status: Some(200),
         latency_ms: Some(42),
         dns_ms: Some(5),
+        tls_ms: None,
         ttfb_ms: Some(30),
+        cert_days_remaining: None,
         error_code: None,
         error_message: None,
     }
@@ -53,7 +55,9 @@ fn fail_result() -> CheckResult {
         http_status: Some(503),
         latency_ms: Some(120),
         dns_ms: Some(5),
+        tls_ms: None,
         ttfb_ms: Some(110),
+        cert_days_remaining: None,
         error_code: Some("http_status"),
         error_message: Some("unexpected status 503".to_string()),
     }
@@ -65,7 +69,9 @@ fn blocked_ssrf_result() -> CheckResult {
         http_status: None,
         latency_ms: None,
         dns_ms: Some(3),
+        tls_ms: None,
         ttfb_ms: None,
+        cert_days_remaining: None,
         error_code: Some("ssrf_blocked"),
         error_message: Some("target address is blocked by SSRF policy".to_string()),
     }
@@ -320,7 +326,9 @@ async fn persist_stores_error_fields_and_latency(pool: PgPool) {
         http_status: Some(503),
         latency_ms: Some(123),
         dns_ms: Some(12),
+        tls_ms: None,
         ttfb_ms: Some(100),
+        cert_days_remaining: None,
         error_code: Some("http_status"),
         error_message: Some("unexpected status 503".to_string()),
     };

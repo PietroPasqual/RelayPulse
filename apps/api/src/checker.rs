@@ -29,7 +29,9 @@ pub struct CheckResult {
     pub http_status: Option<u16>,
     pub latency_ms: Option<u32>,
     pub dns_ms: Option<u32>,
+    pub tls_ms: Option<u32>,
     pub ttfb_ms: Option<u32>,
+    pub cert_days_remaining: Option<i64>,
     pub error_code: Option<&'static str>,
     pub error_message: Option<String>,
 }
@@ -75,7 +77,9 @@ pub async fn run_check<R: Resolver>(
                 http_status: None,
                 latency_ms: None,
                 dns_ms: is_domain.then(|| ms_u32(dns_start.elapsed())),
+                tls_ms: None,
                 ttfb_ms: None,
+                cert_days_remaining: None,
                 error_code: Some("ssrf_blocked"),
                 error_message: Some("target address is blocked by SSRF policy".to_string()),
             };
@@ -86,7 +90,9 @@ pub async fn run_check<R: Resolver>(
                 http_status: None,
                 latency_ms: Some(ms_u32(total_start.elapsed())),
                 dns_ms: is_domain.then(|| ms_u32(dns_start.elapsed())),
+                tls_ms: None,
                 ttfb_ms: None,
+                cert_days_remaining: None,
                 error_code: Some("dns_error"),
                 error_message: Some(e.to_string()),
             };
@@ -97,13 +103,28 @@ pub async fn run_check<R: Resolver>(
                 http_status: None,
                 latency_ms: Some(ms_u32(total_start.elapsed())),
                 dns_ms: None,
+                tls_ms: None,
                 ttfb_ms: None,
+                cert_days_remaining: None,
                 error_code: Some("config_error"),
                 error_message: Some(e.to_string()),
             };
         }
     };
     let dns_ms = is_domain.then(|| ms_u32(dns_start.elapsed()));
+
+    let (tls_ms, cert_days_remaining) = if t.url.scheme() == "https" {
+        if let Some(host) = t.url.host_str() {
+            match crate::tls_check::inspect_tls_cert(addr, host, t.timeout).await {
+                Ok(info) => (Some(info.tls_ms), Some(info.days_remaining)),
+                Err(_) => (None, None),
+            }
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
 
     let mut header_map = HeaderMap::new();
     for (k, v) in &t.headers {
@@ -115,7 +136,9 @@ pub async fn run_check<R: Resolver>(
                     http_status: None,
                     latency_ms: Some(ms_u32(total_start.elapsed())),
                     dns_ms,
+                    tls_ms,
                     ttfb_ms: None,
+                    cert_days_remaining,
                     error_code: Some("config_error"),
                     error_message: Some(format!("invalid header name: {e}")),
                 };
@@ -129,7 +152,9 @@ pub async fn run_check<R: Resolver>(
                     http_status: None,
                     latency_ms: Some(ms_u32(total_start.elapsed())),
                     dns_ms,
+                    tls_ms,
                     ttfb_ms: None,
+                    cert_days_remaining,
                     error_code: Some("config_error"),
                     error_message: Some(format!("invalid header value: {e}")),
                 };
@@ -154,7 +179,9 @@ pub async fn run_check<R: Resolver>(
                 http_status: None,
                 latency_ms: Some(ms_u32(total_start.elapsed())),
                 dns_ms,
+                tls_ms,
                 ttfb_ms: None,
+                cert_days_remaining,
                 error_code: Some("config_error"),
                 error_message: Some(format!("failed to build HTTP client: {e}")),
             };
@@ -213,7 +240,9 @@ pub async fn run_check<R: Resolver>(
                 http_status: status,
                 latency_ms: Some(ms_u32(total_start.elapsed())),
                 dns_ms,
+                tls_ms,
                 ttfb_ms,
+                cert_days_remaining,
                 error_code: Some(code),
                 error_message: Some(msg),
             };
@@ -224,7 +253,9 @@ pub async fn run_check<R: Resolver>(
                 http_status: None,
                 latency_ms: Some(ms_u32(total_start.elapsed())),
                 dns_ms,
+                tls_ms,
                 ttfb_ms: None,
+                cert_days_remaining,
                 error_code: Some("timeout"),
                 error_message: Some("request timed out".to_string()),
             };
@@ -237,7 +268,9 @@ pub async fn run_check<R: Resolver>(
             http_status: Some(status),
             latency_ms: Some(ms_u32(total_start.elapsed())),
             dns_ms,
+            tls_ms,
             ttfb_ms: Some(ttfb_ms),
+            cert_days_remaining,
             error_code: Some("http_status"),
             error_message: Some(format!("unexpected HTTP status {status}")),
         };
@@ -251,7 +284,9 @@ pub async fn run_check<R: Resolver>(
                 http_status: Some(status),
                 latency_ms: Some(ms_u32(total_start.elapsed())),
                 dns_ms,
+                tls_ms,
                 ttfb_ms: Some(ttfb_ms),
+                cert_days_remaining,
                 error_code: Some("assertion_failed"),
                 error_message: Some("response body does not contain expected substring".to_string()),
             };
@@ -268,7 +303,9 @@ pub async fn run_check<R: Resolver>(
                         http_status: Some(status),
                         latency_ms: Some(ms_u32(total_start.elapsed())),
                         dns_ms,
+                        tls_ms,
                         ttfb_ms: Some(ttfb_ms),
+                        cert_days_remaining,
                         error_code: Some("assertion_failed"),
                         error_message: Some(format!("response body is not valid JSON: {e}")),
                     };
@@ -281,7 +318,9 @@ pub async fn run_check<R: Resolver>(
                     http_status: Some(status),
                     latency_ms: Some(ms_u32(total_start.elapsed())),
                     dns_ms,
+                    tls_ms,
                     ttfb_ms: Some(ttfb_ms),
+                    cert_days_remaining,
                     error_code: Some("assertion_failed"),
                     error_message: Some(format!("JSON pointer '{ptr}' not found")),
                 };
@@ -301,7 +340,9 @@ pub async fn run_check<R: Resolver>(
                         http_status: Some(status),
                         latency_ms: Some(ms_u32(total_start.elapsed())),
                         dns_ms,
+                        tls_ms,
                         ttfb_ms: Some(ttfb_ms),
+                        cert_days_remaining,
                         error_code: Some("assertion_failed"),
                         error_message: Some(format!(
                             "JSON pointer '{ptr}' value did not match expected '{expected}'"
@@ -324,7 +365,9 @@ pub async fn run_check<R: Resolver>(
         http_status: Some(status),
         latency_ms: Some(latency_ms),
         dns_ms,
+        tls_ms,
         ttfb_ms: Some(ttfb_ms),
+        cert_days_remaining,
         error_code: None,
         error_message: None,
     }

@@ -4,6 +4,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
@@ -13,8 +14,11 @@ use crate::checker::{self, CheckResult, CheckTarget};
 use crate::crypto::HeaderCipher;
 use crate::db::with_worker;
 use crate::monitor_state::{self, MonitorState, MonitorStatus, Outcome, Thresholds, Transition};
+use crate::rbac::Env;
 use crate::ssrf::{self, Resolver, SsrfPolicy};
+use crate::tls_check;
 use crate::transitions;
+use crate::webhook_events;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct DueMonitor {
@@ -36,6 +40,9 @@ pub struct DueMonitor {
 #[derive(sqlx::FromRow)]
 struct PersistMonitorRow {
     organization_id: Uuid,
+    environment: String,
+    name: String,
+    url: String,
     status: String,
     consecutive_failures: i32,
     consecutive_successes: i32,
@@ -43,6 +50,7 @@ struct PersistMonitorRow {
     failure_threshold: i32,
     recovery_threshold: i32,
     degraded_threshold: i32,
+    last_cert_alert_days: Option<i32>,
 }
 
 /// Atomically claims up to `limit` due, unpaused monitors and bumps their `next_check_at`
@@ -95,9 +103,10 @@ pub async fn persist_result(
     let mut tx = with_worker(pool).await?;
 
     let row: Option<PersistMonitorRow> = sqlx::query_as(
-        "SELECT organization_id, status,
+        "SELECT organization_id, environment, name, url, status,
                 consecutive_failures, consecutive_successes, consecutive_degraded,
-                failure_threshold, recovery_threshold, degraded_threshold
+                failure_threshold, recovery_threshold, degraded_threshold,
+                last_cert_alert_days
          FROM monitors
          WHERE id = $1
          FOR UPDATE",
@@ -136,9 +145,9 @@ pub async fn persist_result(
     sqlx::query(
         "INSERT INTO check_results (
             monitor_id, organization_id, status, http_status,
-            latency_ms, dns_ms, ttfb_ms, error_code, error_message
+            latency_ms, dns_ms, tls_ms, ttfb_ms, error_code, error_message
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(monitor_id)
     .bind(row.organization_id)
@@ -146,6 +155,7 @@ pub async fn persist_result(
     .bind(result.http_status.map(i32::from))
     .bind(result.latency_ms.map(|v| i32::try_from(v).unwrap_or(i32::MAX)))
     .bind(result.dns_ms.map(|v| i32::try_from(v).unwrap_or(i32::MAX)))
+    .bind(result.tls_ms.map(|v| i32::try_from(v).unwrap_or(i32::MAX)))
     .bind(result.ttfb_ms.map(|v| i32::try_from(v).unwrap_or(i32::MAX)))
     .bind(result.error_code)
     .bind(result.error_message.as_deref())
@@ -181,6 +191,39 @@ pub async fn persist_result(
         root_cause.as_deref(),
     )
     .await?;
+
+    if let Some(days) = result.cert_days_remaining {
+        if let Some(bucket) = tls_check::expiry_bucket(days) {
+            if row.last_cert_alert_days.is_none_or(|prev| bucket < prev) {
+                let env = Env::from_str(&row.environment)
+                    .map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+                webhook_events::emit_event(
+                    &mut tx,
+                    row.organization_id,
+                    env,
+                    "cert.expiring",
+                    json!({
+                        "monitor_id": monitor_id,
+                        "monitor_name": row.name,
+                        "target_url": row.url,
+                        "days_remaining": days,
+                        "threshold_days": bucket,
+                    }),
+                )
+                .await?;
+                sqlx::query("UPDATE monitors SET last_cert_alert_days = $2 WHERE id = $1")
+                    .bind(monitor_id)
+                    .bind(bucket)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        } else if days > 14 && row.last_cert_alert_days.is_some() {
+            sqlx::query("UPDATE monitors SET last_cert_alert_days = NULL WHERE id = $1")
+                .bind(monitor_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
 
     tx.commit().await?;
     Ok(Some(transition))
@@ -279,7 +322,9 @@ pub async fn tick<R: Resolver + Clone + Send + Sync + 'static>(
                     http_status: None,
                     latency_ms: None,
                     dns_ms: None,
+                    tls_ms: None,
                     ttfb_ms: None,
+                    cert_days_remaining: None,
                     error_code: Some("config_error"),
                     error_message: Some(msg),
                 },

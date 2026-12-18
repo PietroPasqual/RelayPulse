@@ -14,6 +14,7 @@ pub mod rollups;
 pub mod routes;
 pub mod scheduler;
 pub mod ssrf;
+pub mod tls_check;
 pub mod transitions;
 pub mod webhook_crypto;
 pub mod webhook_events;
