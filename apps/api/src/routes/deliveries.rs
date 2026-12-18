@@ -1,6 +1,7 @@
 use axum::{
-    extract::{Path, State},
-    http::StatusCode,
+    body::Bytes,
+    extract::{OriginalUri, Path, State},
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
     Json, Router,
 };
@@ -14,7 +15,8 @@ use crate::{
     audit::{append_audit, AuditEntry},
     auth::AuthContext,
     db::with_org,
-    extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
+    extract::{clamp_limit, decode_cursor, encode_cursor, ApiQuery},
+    idempotency::{self, IdempotencyCheck},
     rbac::{can, Action, Env},
     ApiError, AppState,
 };
@@ -298,16 +300,38 @@ async fn get_delivery(
 async fn replay_delivery(
     State(state): State<AppState>,
     ctx: AuthContext,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     Path((_org, delivery_raw)): Path<(String, String)>,
-) -> Result<(StatusCode, Json<DeliveryView>), ApiError> {
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     if !can(ctx.role, Action::DeliveryReplay, Env::Development) {
         return Err(ApiError::Forbidden);
     }
+    let idem_key = idempotency::extract_key(&headers)?;
     let delivery_id = parse_delivery_id(&delivery_raw)?;
+    let req_hash = idempotency::hash_request("POST", uri.path(), b"");
 
     let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
+
+    if let Some(ref key) = idem_key {
+        match idempotency::check_existing(&mut tx, ctx.org_id, key, &req_hash)
+            .await
+            .map_err(|e| internal("check idempotency", e))?
+        {
+            IdempotencyCheck::Hit { status, body } => {
+                tx.commit().await.map_err(|e| internal("commit", e))?;
+                return Ok((status, Json(body)));
+            }
+            IdempotencyCheck::Conflict => {
+                return Err(ApiError::Conflict(
+                    "idempotency key reused with different request".to_string(),
+                ));
+            }
+            IdempotencyCheck::Miss => {}
+        }
+    }
 
     let orig = sqlx::query(
         "SELECT d.event_id, d.endpoint_id, e.type AS event_type, ep.url AS endpoint_url \
@@ -370,28 +394,41 @@ async fn replay_delivery(
     .await
     .map_err(|e| internal("audit delivery replay", e))?;
 
+    let view = DeliveryView {
+        id: new_id,
+        organization_id: inserted.get("organization_id"),
+        event_id: inserted.get("event_id"),
+        endpoint_id: inserted.get("endpoint_id"),
+        event_type,
+        endpoint_url,
+        status: inserted.get("status"),
+        attempt_count: inserted.get("attempt_count"),
+        next_attempt_at: inserted.get("next_attempt_at"),
+        last_http_status: inserted.get("last_http_status"),
+        last_latency_ms: inserted.get("last_latency_ms"),
+        is_replay: inserted.get("is_replay"),
+        replayed_from_id: inserted.get("replayed_from_id"),
+        created_at: inserted.get("created_at"),
+        updated_at: inserted.get("updated_at"),
+    };
+    let response_body = serde_json::to_value(&view).map_err(|_| ApiError::Internal)?;
+
+    if let Some(ref key) = idem_key {
+        idempotency::store_response(
+            &mut tx,
+            ctx.org_id,
+            key,
+            &req_hash,
+            StatusCode::ACCEPTED,
+            &response_body,
+        )
+        .await
+        .map_err(|e| internal("store idempotency", e))?;
+    }
+
     tx.commit().await.map_err(|e| internal("commit", e))?;
 
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(DeliveryView {
-            id: new_id,
-            organization_id: inserted.get("organization_id"),
-            event_id: inserted.get("event_id"),
-            endpoint_id: inserted.get("endpoint_id"),
-            event_type,
-            endpoint_url,
-            status: inserted.get("status"),
-            attempt_count: inserted.get("attempt_count"),
-            next_attempt_at: inserted.get("next_attempt_at"),
-            last_http_status: inserted.get("last_http_status"),
-            last_latency_ms: inserted.get("last_latency_ms"),
-            is_replay: inserted.get("is_replay"),
-            replayed_from_id: inserted.get("replayed_from_id"),
-            created_at: inserted.get("created_at"),
-            updated_at: inserted.get("updated_at"),
-        }),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(response_body)))
 }
 
 #[derive(Deserialize)]
@@ -405,11 +442,16 @@ struct BulkReplay {
 async fn bulk_replay(
     State(state): State<AppState>,
     ctx: AuthContext,
-    ApiJson(body): ApiJson<BulkReplay>,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
+    raw_body: Bytes,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     if !can(ctx.role, Action::DeliveryReplay, Env::Development) {
         return Err(ApiError::Forbidden);
     }
+    let idem_key = idempotency::extract_key(&headers)?;
+    let body: BulkReplay = serde_json::from_slice(&raw_body)
+        .map_err(|e| ApiError::BadRequest(format!("invalid request body: {e}")))?;
     if let Some(hours) = body.since_hours {
         if !(1..=720).contains(&hours) {
             return Err(ApiError::BadRequest(
@@ -418,9 +460,29 @@ async fn bulk_replay(
         }
     }
 
+    let req_hash = idempotency::hash_request("POST", uri.path(), &raw_body);
+
     let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
+
+    if let Some(ref key) = idem_key {
+        match idempotency::check_existing(&mut tx, ctx.org_id, key, &req_hash)
+            .await
+            .map_err(|e| internal("check idempotency", e))?
+        {
+            IdempotencyCheck::Hit { status, body } => {
+                tx.commit().await.map_err(|e| internal("commit", e))?;
+                return Ok((status, Json(body)));
+            }
+            IdempotencyCheck::Conflict => {
+                return Err(ApiError::Conflict(
+                    "idempotency key reused with different request".to_string(),
+                ));
+            }
+            IdempotencyCheck::Miss => {}
+        }
+    }
 
     let delivery_ids: Vec<Uuid> = sqlx::query_scalar(
         "WITH selected AS ( \
@@ -470,13 +532,25 @@ async fn bulk_replay(
         .map_err(|e| internal("audit bulk replay", e))?;
     }
 
+    let response_body = json!({
+        "enqueued_count": delivery_ids.len(),
+        "delivery_ids": delivery_ids,
+    });
+
+    if let Some(ref key) = idem_key {
+        idempotency::store_response(
+            &mut tx,
+            ctx.org_id,
+            key,
+            &req_hash,
+            StatusCode::ACCEPTED,
+            &response_body,
+        )
+        .await
+        .map_err(|e| internal("store idempotency", e))?;
+    }
+
     tx.commit().await.map_err(|e| internal("commit", e))?;
 
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "enqueued_count": delivery_ids.len(),
-            "delivery_ids": delivery_ids,
-        })),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(response_body)))
 }
