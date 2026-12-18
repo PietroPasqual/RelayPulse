@@ -14,7 +14,7 @@ use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, V
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{rbac::Role, ApiError, AppState, JwtConfig};
+use crate::{db::with_org, rbac::Role, ApiError, AppState, JwtConfig};
 
 pub use crate::config::JwksSource;
 
@@ -209,17 +209,20 @@ impl FromRequestParts<AppState> for AuthContext {
         let org_id = Uuid::parse_str(raw)
             .map_err(|_| ApiError::BadRequest("invalid organization id".to_string()))?;
 
+        let lookup_err = |e: sqlx::Error| {
+            tracing::error!(error = %e, "membership lookup failed");
+            ApiError::Internal
+        };
+        let mut tx = with_org(&state.db, Some(org_id), Some(user_id)).await.map_err(lookup_err)?;
         let role: Option<String> = sqlx::query_scalar(
             "SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2",
         )
         .bind(org_id)
         .bind(user_id)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "membership lookup failed");
-            ApiError::Internal
-        })?;
+        .map_err(lookup_err)?;
+        tx.commit().await.map_err(lookup_err)?;
 
         // Non-member and nonexistent org are indistinguishable: 404, never 403.
         let role = role.ok_or(ApiError::NotFound)?;

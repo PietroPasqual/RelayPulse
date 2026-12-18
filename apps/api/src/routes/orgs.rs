@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::{AuthContext, AuthUser},
+    db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
     rbac::{can, Action, Env},
     ApiError, AppState,
@@ -58,23 +59,25 @@ async fn create_org(
         ));
     }
 
-    let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
-    let row = sqlx::query(&format!(
-        "WITH o AS (INSERT INTO organizations (name, slug) VALUES ($1, $2) \
-         RETURNING id, name, slug, status_page_enabled, created_at) \
-         SELECT {ORG_COLS} FROM o"
-    ))
-    .bind(name)
-    .bind(&body.slug)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| match e.as_database_error() {
-        Some(d) if d.is_unique_violation() => {
-            ApiError::Conflict("organization slug already taken".to_string())
-        }
-        _ => internal("insert organization", e),
-    })?;
-    let org_id: Uuid = row.get("id");
+    // The id is generated here so the transaction's RLS context can name the new
+    // org before it exists (RETURNING on insert would fail the SELECT policy,
+    // since no membership row exists yet).
+    let org_id = Uuid::new_v4();
+    let mut tx = with_org(&state.db, Some(org_id), Some(user.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
+    sqlx::query("INSERT INTO organizations (id, name, slug) VALUES ($1, $2, $3)")
+        .bind(org_id)
+        .bind(name)
+        .bind(&body.slug)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| match e.as_database_error() {
+            Some(d) if d.is_unique_violation() => {
+                ApiError::Conflict("organization slug already taken".to_string())
+            }
+            _ => internal("insert organization", e),
+        })?;
     sqlx::query(
         "INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')",
     )
@@ -83,6 +86,11 @@ async fn create_org(
     .execute(&mut *tx)
     .await
     .map_err(|e| internal("insert owner membership", e))?;
+    let row = sqlx::query(&format!("SELECT {ORG_COLS} FROM organizations o WHERE o.id = $1"))
+        .bind(org_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| internal("read organization", e))?;
     tx.commit().await.map_err(|e| internal("commit", e))?;
 
     Ok((StatusCode::CREATED, Json(org_json(&row, Some("owner")))))
@@ -134,6 +142,9 @@ async fn list_orgs(
         }
     };
 
+    let mut tx = with_org(&state.db, None, Some(user.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
     let rows = sqlx::query(&format!(
         "SELECT {ORG_COLS}, m.role, \
                 (extract(epoch FROM o.created_at) * 1000000)::bigint AS micros \
@@ -149,9 +160,10 @@ async fn list_orgs(
     .bind(after.map(|a| a.0))
     .bind(after.map(|a| a.1))
     .bind(limit + 1)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| internal("list organizations", e))?;
+    tx.commit().await.map_err(|e| internal("commit", e))?;
 
     let has_more = rows.len() as i64 > limit;
     let page = &rows[..rows.len().min(limit as usize)];
@@ -176,11 +188,15 @@ async fn delete_org(
     if !can(ctx.role, Action::OrgDelete, Env::Production) {
         return Err(ApiError::Forbidden);
     }
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
     let res = sqlx::query("DELETE FROM organizations WHERE id = $1")
         .bind(ctx.org_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| internal("delete organization", e))?;
+    tx.commit().await.map_err(|e| internal("commit", e))?;
     if res.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }

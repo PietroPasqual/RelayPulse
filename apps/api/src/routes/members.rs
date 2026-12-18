@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::orgs::internal;
 use crate::{
     auth::AuthContext,
+    db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
     rbac::{can, Action, Env, Role},
     ApiError, AppState,
@@ -46,6 +47,9 @@ async fn list_members(
                 .map_err(|_| ApiError::BadRequest("invalid cursor".to_string()))?,
         ),
     };
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
     let rows = sqlx::query(
         "SELECT user_id, role, invited_by FROM organization_members \
          WHERE organization_id = $1 AND ($2::uuid IS NULL OR user_id > $2) \
@@ -54,9 +58,10 @@ async fn list_members(
     .bind(ctx.org_id)
     .bind(after)
     .bind(limit + 1)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| internal("list members", e))?;
+    tx.commit().await.map_err(|e| internal("commit", e))?;
 
     let has_more = rows.len() as i64 > limit;
     let page = &rows[..rows.len().min(limit as usize)];
@@ -120,15 +125,19 @@ fn ensure_not_last_owner(owners: &[Uuid], target: Uuid) -> Result<(), ApiError> 
     Ok(())
 }
 
-async fn target_role(state: &AppState, org_id: Uuid, user_id: Uuid) -> Result<Role, ApiError> {
+async fn target_role(state: &AppState, ctx: &AuthContext, user_id: Uuid) -> Result<Role, ApiError> {
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
     let role: Option<String> = sqlx::query_scalar(
         "SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2",
     )
-    .bind(org_id)
+    .bind(ctx.org_id)
     .bind(user_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal("target lookup", e))?;
+    tx.commit().await.map_err(|e| internal("commit", e))?;
     role.ok_or(ApiError::NotFound)?.parse().map_err(|_| {
         tracing::error!("unknown role value in organization_members");
         ApiError::Internal
@@ -154,7 +163,7 @@ async fn change_role(
         .role
         .parse()
         .map_err(|_| ApiError::BadRequest("unknown role".to_string()))?;
-    let current = target_role(&state, ctx.org_id, target_id).await?;
+    let current = target_role(&state, &ctx, target_id).await?;
 
     // Only an Owner may grant owner, or touch an owner.
     let actor_is_owner = ctx.role == Role::Owner;
@@ -164,7 +173,9 @@ async fn change_role(
 
     // For non-owners the update itself refuses owner targets, closing the race
     // between the check above and the write.
-    let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
     let owners = lock_owners(&mut tx, ctx.org_id).await?;
     if new_role != Role::Owner {
         ensure_not_last_owner(&owners, target_id)?;
@@ -200,12 +211,14 @@ async fn remove_member(
         return Err(ApiError::Forbidden);
     }
     let target_id = parse_user_id(&user_raw)?;
-    let current = target_role(&state, ctx.org_id, target_id).await?;
+    let current = target_role(&state, &ctx, target_id).await?;
     let actor_is_owner = ctx.role == Role::Owner;
     if !actor_is_owner && current == Role::Owner {
         return Err(ApiError::Forbidden);
     }
-    let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
     let owners = lock_owners(&mut tx, ctx.org_id).await?;
     ensure_not_last_owner(&owners, target_id)?;
     let res = sqlx::query(
