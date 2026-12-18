@@ -274,3 +274,21 @@ async fn code_side_owner_check_works_without_trigger(pool: PgPool) {
     send(test_app(pool.clone()), Method::DELETE, &member_uri(org, owner), Some(owner), None).await.assert_problem(409);
     assert_eq!(role_of(&pool, org, owner).await.as_deref(), Some("owner"));
 }
+
+/// IDOR: an admin of org A addressing a user who only exists in org B through
+/// A's org-scoped route must get 404 and leave B's row untouched.
+#[sqlx::test(migrations = "../../migrations")]
+async fn cross_org_target_idor_404_and_row_unchanged(pool: PgPool) {
+    let (org_a, org_b) = (new_org(&pool).await, new_org(&pool).await);
+    let (m, t, b_owner) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org_a, m, "admin").await;
+    add_member(&pool, org_b, b_owner, "owner").await;
+    add_member(&pool, org_b, t, "developer").await;
+
+    patch(&pool, org_a, m, t, "viewer").await.assert_problem(404);
+    assert_eq!(role_of(&pool, org_b, t).await.as_deref(), Some("developer"));
+    let r = send(test_app(pool.clone()), Method::DELETE, &member_uri(org_a, t), Some(m), None).await;
+    r.assert_problem(404);
+    assert_eq!(role_of(&pool, org_b, t).await.as_deref(), Some("developer"));
+    assert_eq!(role_of(&pool, org_a, t).await, None);
+}
