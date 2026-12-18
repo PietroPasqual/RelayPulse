@@ -76,6 +76,32 @@ impl JwksSource for HttpJwksSource {
     }
 }
 
+/// Re-fetches the JWKS from `source` and replaces the cached set. On failure the
+/// previous set stays in place and the error is returned.
+pub async fn refresh_jwks(jwt: &JwtConfig, source: &dyn JwksSource) -> Result<(), String> {
+    jwt.load_from(source).await
+}
+
+/// Spawns a task that refreshes the JWKS every `interval`, so keys revoked at the
+/// IdP stop being trusted without a restart. Failures only log a warning.
+pub fn spawn_jwks_refresh(
+    jwt: JwtConfig,
+    source: std::sync::Arc<dyn JwksSource>,
+    interval: Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            match refresh_jwks(&jwt, source.as_ref()).await {
+                Ok(()) => tracing::debug!("jwks refreshed"),
+                Err(e) => tracing::warn!(error = %e, "periodic jwks refresh failed; keeping previous keys"),
+            }
+        }
+    })
+}
+
 impl JwtConfig {
     /// Fetches the JWKS from `source` and stores it. Used at startup.
     pub async fn load_from(&self, source: &dyn JwksSource) -> Result<(), String> {
@@ -151,6 +177,7 @@ impl JwtConfig {
         v.algorithms = vec![header.alg];
         v.leeway = LEEWAY_SECS;
         v.validate_exp = true;
+        v.validate_nbf = true;
         v.set_audience(&[self.audience.as_str()]);
         v.set_required_spec_claims(&["exp", "aud", "sub"]);
 

@@ -379,3 +379,60 @@ async fn unknown_kid_refetch_is_rate_limited_to_once_per_minute(pool: PgPool) {
     }
     assert_eq!(src.calls.load(Ordering::SeqCst), 1, "refetch must be rate limited");
 }
+
+fn token_with_nbf(user: Uuid, nbf: u64) -> String {
+    let mut c = claims(&user.to_string(), AUD, now() + 600);
+    c["nbf"] = json!(nbf);
+    sign_with(Algorithm::RS256, Some("test-rsa"), RSA_PEM, &c)
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn nbf_in_the_future_401(pool: PgPool) {
+    let t = token_with_nbf(Uuid::new_v4(), now() + 3600);
+    assert_401(&call(default_router(pool), "/me", Some(&t)).await);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn nbf_slightly_in_the_past_ok(pool: PgPool) {
+    let t = token_with_nbf(Uuid::new_v4(), now() - 5);
+    let (st, _, _) = call(default_router(pool), "/me", Some(&t)).await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+/// Source whose current set can be swapped or made to fail.
+struct SwitchSource {
+    set: std::sync::Mutex<Option<JwkSet>>,
+}
+
+impl JwksSource for SwitchSource {
+    fn fetch(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<JwkSet, String>> + Send + '_>> {
+        let r = self.set.lock().unwrap().clone().ok_or_else(|| "idp down".to_string());
+        Box::pin(async move { r })
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn refresh_drops_revoked_key(pool: PgPool) {
+    let jwt = JwtConfig::with_jwks(AUD.to_string(), jwks(JWKS));
+    let user = Uuid::new_v4();
+    let app = router(pool, jwt.clone());
+    let (st, _, _) = call(app.clone(), "/me", Some(&good_token(user))).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // The IdP revoked "test-rsa" (its JWKS now only holds a different key).
+    let src = SwitchSource { set: std::sync::Mutex::new(Some(jwks(JWKS_OTHER_RSA))) };
+    relaypulse_api::auth::refresh_jwks(&jwt, &src).await.unwrap();
+    // No source is wired for on-demand refetch, so a 401 proves the cache changed.
+    assert_401(&call(app, "/me", Some(&good_token(user))).await);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn failed_refresh_keeps_old_set(pool: PgPool) {
+    let jwt = JwtConfig::with_jwks(AUD.to_string(), jwks(JWKS));
+    let src = SwitchSource { set: std::sync::Mutex::new(None) };
+    assert!(relaypulse_api::auth::refresh_jwks(&jwt, &src).await.is_err());
+    let (st, _, _) = call(router(pool, jwt), "/me", Some(&good_token(Uuid::new_v4()))).await;
+    assert_eq!(st, StatusCode::OK);
+}

@@ -37,6 +37,8 @@ async fn main() {
         std::process::exit(1);
     }
 
+    relaypulse_api::auth::spawn_jwks_refresh(jwt.clone(), source.clone(), cfg.jwks_refresh);
+
     let state = AppState { db, jwt };
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await

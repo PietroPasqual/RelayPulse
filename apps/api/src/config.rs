@@ -8,22 +8,35 @@ use std::{
 
 use jsonwebtoken::jwk::JwkSet;
 
+const DEFAULT_JWKS_REFRESH_SECS: u64 = 600;
+const MIN_JWKS_REFRESH_SECS: u64 = 60;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
     pub jwt_jwks_url: String,
     pub jwt_audience: String,
     pub bind_addr: SocketAddr,
+    /// Background JWKS refresh interval (`JWKS_REFRESH_SECS`, default 600, minimum 60).
+    pub jwks_refresh: Duration,
 }
 
 impl Config {
-    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `BIND_ADDR`.
+    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`.
     pub fn from_env() -> Result<Self, String> {
         fn var(name: &str) -> Result<String, String> {
             std::env::var(name).map_err(|_| format!("missing env var {name}"))
         }
         let bind = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+        let refresh = match std::env::var("JWKS_REFRESH_SECS") {
+            Ok(v) => v
+                .trim()
+                .parse::<u64>()
+                .map_err(|e| format!("invalid JWKS_REFRESH_SECS {v:?}: {e}"))?,
+            Err(_) => DEFAULT_JWKS_REFRESH_SECS,
+        };
         Ok(Self {
+            jwks_refresh: Duration::from_secs(refresh.max(MIN_JWKS_REFRESH_SECS)),
             database_url: var("DATABASE_URL")?,
             jwt_jwks_url: var("JWT_JWKS_URL")?,
             jwt_audience: var("JWT_AUDIENCE")?,
