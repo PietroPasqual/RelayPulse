@@ -292,3 +292,12 @@ export interface DemoReceiverResult {
   latencyMs: number;
   body: unknown;
 }
+
+export interface OrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+  status_page_enabled: boolean;
+  created_at: string;
+  role?: string;
+}

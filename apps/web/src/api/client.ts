@@ -1,4 +1,5 @@
 import type {
+  OrgSummary,
   BulkReplayInput,
   BulkReplayResult,
   ChaosMode,
@@ -94,6 +95,18 @@ export class ApiClient {
     this.baseUrl = normalizeBaseUrl(config.baseUrl);
     this.token = config.token.trim();
     this.orgId = config.orgId.trim();
+  }
+
+  /** Organizations the signed-in user belongs to. Does not need an org id. */
+  listOrgs(): Promise<{ items: OrgSummary[]; next_cursor: string | null }> {
+    return this.request('/api/v1/orgs');
+  }
+
+  createOrg(name: string, slug: string): Promise<OrgSummary> {
+    return this.request('/api/v1/orgs', {
+      method: 'POST',
+      body: JSON.stringify({ name, slug }),
+    });
   }
 
   private requireOrg(): string {
