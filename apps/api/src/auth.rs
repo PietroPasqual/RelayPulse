@@ -7,7 +7,7 @@
 use std::{collections::HashMap, future::Future, pin::Pin, time::Duration};
 
 use axum::{
-    extract::{FromRequestParts, Path},
+    extract::{rejection::PathRejection, FromRequestParts, Path},
     http::{header, request::Parts},
 };
 use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
@@ -198,9 +198,16 @@ impl FromRequestParts<AppState> for AuthContext {
 
         let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
             .await
-            .map_err(|_| {
-                tracing::error!("AuthContext used on a route without path params");
-                ApiError::Internal
+            .map_err(|e| match e {
+                // Client-supplied path segments that cannot be decoded (e.g. invalid UTF-8
+                // after percent-decoding) are a client error.
+                PathRejection::FailedToDeserializePathParams(_) => {
+                    ApiError::BadRequest("invalid path parameter".to_string())
+                }
+                _ => {
+                    tracing::error!("AuthContext used on a route without path params");
+                    ApiError::Internal
+                }
             })?;
         let raw = params.get("org_id").ok_or_else(|| {
             tracing::error!("AuthContext used on a route without :org_id");

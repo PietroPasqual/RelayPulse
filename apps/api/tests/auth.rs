@@ -328,6 +328,19 @@ async fn malformed_org_uuid_400(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn invalid_utf8_org_segment_400(pool: PgPool) {
+    let (st, ct, body) = call(
+        default_router(pool),
+        "/orgs/%FF/whoami",
+        Some(&good_token(Uuid::new_v4())),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(ct.as_deref(), Some("application/problem+json"));
+    assert_eq!(body["status"], 400);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn unauthenticated_beats_malformed_uuid(pool: PgPool) {
     let (st, _, _) = call(default_router(pool), "/orgs/not-a-uuid/whoami", None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);

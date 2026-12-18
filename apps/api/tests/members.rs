@@ -182,6 +182,22 @@ async fn malformed_uuid_path_400(pool: PgPool) {
     r.assert_problem(400);
 }
 
+/// Invalid UTF-8 after percent-decoding is a client error, not a 500.
+#[sqlx::test(migrations = "../../migrations")]
+async fn invalid_utf8_path_400(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let owner = Uuid::new_v4();
+    add_member(&pool, org, owner, "owner").await;
+    let r = send(test_app(pool.clone()), Method::GET, "/api/v1/orgs/%FF/members", Some(owner), None).await;
+    r.assert_problem(400);
+    let r = send(test_app(pool.clone()), Method::DELETE, &format!("/api/v1/orgs/{org}/members/%FF"), Some(owner), None).await;
+    r.assert_problem(400);
+    let r = send(test_app(pool.clone()), Method::PATCH, &format!("/api/v1/orgs/{org}/members/%FF"), Some(owner), Some(json!({"role":"viewer"}))).await;
+    r.assert_problem(400);
+    let r = send(test_app(pool), Method::DELETE, "/api/v1/orgs/%FF", Some(owner), None).await;
+    r.assert_problem(400);
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 async fn bad_role_value_400(pool: PgPool) {
     let org = new_org(&pool).await;
