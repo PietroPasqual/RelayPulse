@@ -181,6 +181,7 @@ export function ChaosPage({ client, baseUrl = 'http://localhost:8080' }: ChaosPa
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    flexWrap: 'wrap',
                     gap: 8,
                   }}
                 >

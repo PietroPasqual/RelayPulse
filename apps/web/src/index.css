@@ -517,6 +517,11 @@ pre,
   align-items: start;
 }
 
+.split-layout > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .row-selected {
   background: rgba(16, 185, 129, 0.06);
 }
@@ -568,7 +573,7 @@ pre,
 
 @media (max-width: 1360px) {
   .split-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
