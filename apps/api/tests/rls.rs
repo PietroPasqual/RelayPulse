@@ -380,3 +380,44 @@ async fn multi_org_user_in_org_a_context_cannot_touch_org_b(pool: PgPool) {
     assert_eq!(count(&pool, "organization_members").await, 2, "B's members survive");
     assert_eq!(count(&pool, "api_keys").await, 1, "B's key survives");
 }
+
+/// Policies are scoped `TO relaypulse_app`: any other non-bypass role (e.g. a
+/// Supabase `anon`/`authenticated` role with default table privileges) falls
+/// through to default-deny even when it holds table privileges.
+#[sqlx::test(migrations = "../../migrations")]
+async fn other_roles_with_table_grants_are_default_denied(pool: PgPool) {
+    seed(&pool).await;
+    let role = format!("rp_other_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(&format!("GRANT USAGE ON SCHEMA public TO {role}")).execute(&pool).await.unwrap();
+    sqlx::query(&format!(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON organizations, organization_members, api_keys TO {role}"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(&format!("SET LOCAL ROLE {role}")).execute(&mut *tx).await.unwrap();
+    for t in ["organizations", "organization_members", "api_keys"] {
+        let n: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {t}"))
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(n, 0, "{t} must be invisible to a role without a policy");
+    }
+    let err = sqlx::query("INSERT INTO organizations (name, slug) VALUES ('evil', 'evil')")
+        .execute(&mut *tx)
+        .await
+        .expect_err("insert must be rejected by RLS");
+    assert!(err.to_string().contains("row-level security"), "{err}");
+    tx.rollback().await.unwrap();
+
+    // Proof the rows exist and the role setup was valid.
+    assert_eq!(count(&pool, "organizations").await, 2);
+    sqlx::query(&format!("DROP OWNED BY {role}")).execute(&pool).await.unwrap();
+    sqlx::query(&format!("DROP ROLE {role}")).execute(&pool).await.unwrap();
+}
