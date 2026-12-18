@@ -16,6 +16,7 @@ Multi-tenant uptime monitoring and check execution API (Rust, axum, sqlx, Postgr
 | `CHECK_CONCURRENCY` | no | `50` | Maximum concurrent in-flight monitor checks (minimum 1) |
 | `ALLOW_PRIVATE_TARGETS` | no | `false` | Permit private/loopback SSRF targets when `true`/`1` (dev/testing only) |
 | `JWKS_REFRESH_SECS` | no | `600` | Background JWKS refresh interval in seconds (minimum 60) |
+| `ROLLUP_INTERVAL_SECS` | no | `3600` | Daily rollup aggregation and 30-day check retention purge interval in seconds (minimum 1) |
 | `RUST_LOG` | no | `info` | `tracing` log filter |
 
 ## Database setup
@@ -30,14 +31,15 @@ sqlx migrate run --source migrations
 
 ### Role grants
 
-Tenant-scoped queries run under `relaypulse_app` (subject to Row Level Security), and background scheduler queries run under `relaypulse_worker` (cross-tenant). If the application connects as a login role different from the migrator role, grant both roles explicitly:
+Tenant-scoped queries run under `relaypulse_app` (subject to Row Level Security), background scheduler queries run under `relaypulse_worker` (cross-tenant), and unauthenticated public status page queries run under `relaypulse_public` (read-only, RLS-filtered to enabled status pages and public monitors/updates). If the application connects as a login role different from the migrator role, grant all three roles explicitly:
 
 ```sh
 psql "$MIGRATOR_URL" -c 'GRANT relaypulse_app TO <login>;'
 psql "$MIGRATOR_URL" -c 'GRANT relaypulse_worker TO <login>;'
+psql "$MIGRATOR_URL" -c 'GRANT relaypulse_public TO <login>;'
 ```
 
-At startup, `db::self_check` verifies that migrations are applied and that the login role can `SET LOCAL ROLE` to both `relaypulse_app` and `relaypulse_worker`.
+At startup, `db::self_check` verifies that migrations are applied and that the login role can `SET LOCAL ROLE` to `relaypulse_app`, `relaypulse_worker`, and `relaypulse_public`.
 
 ## Tests
 

@@ -1,7 +1,7 @@
 use axum::{
     extract::State,
     http::StatusCode,
-    routing::{delete, get},
+    routing::{get, patch},
     Json, Router,
 };
 use serde::Deserialize;
@@ -20,7 +20,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/orgs", get(list_orgs).post(create_org))
-        .route("/api/v1/orgs/{org_id}", delete(delete_org))
+        .route("/api/v1/orgs/{org_id}", patch(update_org).delete(delete_org))
 }
 
 /// Maps an unexpected database error: transient lock contention becomes a
@@ -185,6 +185,68 @@ async fn list_orgs(
         .map(|r| org_json(r, Some(r.get::<String, _>("role").as_str())))
         .collect();
     Ok(Json(json!({ "items": items, "next_cursor": next_cursor })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateOrg {
+    name: Option<String>,
+    status_page_enabled: Option<bool>,
+}
+
+async fn update_org(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    ApiJson(body): ApiJson<UpdateOrg>,
+) -> Result<Json<Value>, ApiError> {
+    if !can(ctx.role, Action::StatusPageConfig, Env::Production) {
+        return Err(ApiError::Forbidden);
+    }
+    let name = match body.name.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > 100 {
+                return Err(ApiError::BadRequest(
+                    "name must be 1-100 characters".to_string(),
+                ));
+            }
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
+    if name.is_none() && body.status_page_enabled.is_none() {
+        return Err(ApiError::BadRequest(
+            "at least one field must be provided".to_string(),
+        ));
+    }
+
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
+    lock_org(&mut tx, ctx.org_id, "FOR UPDATE").await?;
+    sqlx::query(
+        "UPDATE organizations \
+         SET name = COALESCE($2, name), \
+             status_page_enabled = COALESCE($3, status_page_enabled) \
+         WHERE id = $1",
+    )
+    .bind(ctx.org_id)
+    .bind(name.as_deref())
+    .bind(body.status_page_enabled)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal("update organization", e))?;
+
+    let row = sqlx::query(&format!(
+        "SELECT {ORG_COLS} FROM organizations o WHERE o.id = $1"
+    ))
+    .bind(ctx.org_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal("read organization", e))?;
+    tx.commit().await.map_err(|e| internal("commit", e))?;
+
+    Ok(Json(org_json(&row, Some(&ctx.role.to_string()))))
 }
 
 async fn delete_org(
