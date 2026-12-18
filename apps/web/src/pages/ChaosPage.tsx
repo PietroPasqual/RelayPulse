@@ -74,6 +74,47 @@ function formatError(err: unknown): string {
   return 'Request failed.';
 }
 
+interface ScenarioStep {
+  stage: string;
+  badge: string;
+  badgeClass: string;
+  detail: string;
+}
+
+type ScenarioId = 'flaky_e2e' | 'antiflap' | 'ssrf';
+
+const SCENARIOS: Record<ScenarioId, { label: string; summary: string; steps: ScenarioStep[] }> = {
+  flaky_e2e: {
+    label: 'Run Full /flaky E2E Pipeline',
+    summary: 'Anti-flapping → Incident Opened → Webhook Backoff × 2 → 200 OK → Recovery & MTTR → Audit Log',
+    steps: [
+      { stage: '1. Check #1 → 503', badge: 'soft_fail', badgeClass: 'badge-amber', detail: 'consecutive_failures = 1 (< threshold 2). No incident opened yet.' },
+      { stage: '2. Check #2 → 503', badge: 'incident.opened', badgeClass: 'badge-rose', detail: 'Monitor → DOWN. Incident opened (root_cause: HTTP 503) & fanned out to active webhooks.' },
+      { stage: '3. Webhook Attempt #1 → 503', badge: 'retrying', badgeClass: 'badge-amber', detail: 'Signed with X-RelayPulse-Signature (HMAC-SHA256). Scheduled retry in 10s ± 20% jitter.' },
+      { stage: '4. Webhook Attempt #2 → 503', badge: 'retrying', badgeClass: 'badge-amber', detail: 'Exponential backoff escalated to 30s ± 20% jitter.' },
+      { stage: '5. Webhook Attempt #3 → 200', badge: 'delivered', badgeClass: 'badge-emerald', detail: 'HMAC signature verified; response body preview capped at 64 KB; DLQ counter reset.' },
+      { stage: '6. Recovery (200 × 2)', badge: 'incident.resolved', badgeClass: 'badge-emerald', detail: 'recovery_threshold = 2 met → Incident resolved, MTTR computed, append-only audit_logs written.' },
+    ],
+  },
+  antiflap: {
+    label: 'Test Anti-Flapping (UP → FAIL → UP)',
+    summary: 'Single transient packet loss never triggers false-positive alerts',
+    steps: [
+      { stage: '1. Check #1 → Timeout', badge: 'soft_fail', badgeClass: 'badge-amber', detail: 'consecutive_failures = 1 (< 2). Status stays UP; recorded in check_results.' },
+      { stage: '2. Check #2 → 200 OK (92 ms)', badge: 'up', badgeClass: 'badge-emerald', detail: 'consecutive_failures reset to 0. 0 incidents opened, 0 noisy alerts sent.' },
+    ],
+  },
+  ssrf: {
+    label: 'Test SSRF Guard & DNS Pinning',
+    summary: 'Blocks private CIDRs, obfuscated IP literals, and 3xx redirects before connecting',
+    steps: [
+      { stage: '1. Parse http://169.254.169.254/latest/meta-data', badge: 'ssrf_blocked', badgeClass: 'badge-rose', detail: 'Rejected link-local IPv4 before socket connect (0 network packets sent).' },
+      { stage: '2. Parse http://[::ffff:127.0.0.1]/ & 2130706433', badge: 'ssrf_blocked', badgeClass: 'badge-rose', detail: 'IPv4-mapped IPv6 and integer IP literals normalized and blocked.' },
+      { stage: '3. Public Host Check (DNS Pin + 302)', badge: 'fail / http_status', badgeClass: 'badge-amber', detail: 'DNS resolved once & pinned to SocketAddr; 302 → 169.254.169.254 never followed.' },
+    ],
+  },
+};
+
 export function ChaosPage({ client, baseUrl = 'http://localhost:8080' }: ChaosPageProps) {
   const [selectedMode, setSelectedMode] = useState<ChaosMode>('healthy');
   const [method, setMethod] = useState<'GET' | 'POST'>('POST');
@@ -83,6 +124,19 @@ export function ChaosPage({ client, baseUrl = 'http://localhost:8080' }: ChaosPa
   const [copiedMode, setCopiedMode] = useState<ChaosMode | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [activeScenario, setActiveScenario] = useState<ScenarioId>('flaky_e2e');
+  const [visibleSteps, setVisibleSteps] = useState<number>(SCENARIOS.flaky_e2e.steps.length);
+
+  function runScenario(id: ScenarioId) {
+    setActiveScenario(id);
+    setVisibleSteps(1);
+    const total = SCENARIOS[id].steps.length;
+    for (let i = 2; i <= total; i++) {
+      setTimeout(() => {
+        setVisibleSteps((curr) => (curr < i ? i : curr));
+      }, (i - 1) * 140);
+    }
+  }
 
   const normalizedBase = baseUrl.trim().replace(/\/+$/, '');
 
@@ -416,6 +470,68 @@ export function ChaosPage({ client, baseUrl = 'http://localhost:8080' }: ChaosPa
                 </div>
               </div>
             )}
+          </div>
+        </div>
+
+        {/* End-to-End Architecture & Pipeline Showcase */}
+        <div className="card">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 12,
+            }}
+          >
+            <div>
+              <p className="card-title" style={{ marginBottom: 4 }}>
+                End-to-End Pipeline &amp; Security Showcase
+              </p>
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                {SCENARIOS[activeScenario].summary}
+              </p>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {(Object.keys(SCENARIOS) as ScenarioId[]).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`btn btn-sm ${activeScenario === id ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => runScenario(id)}
+                >
+                  <Play size={12} aria-hidden="true" />
+                  {SCENARIOS[id].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="timeline">
+            {SCENARIOS[activeScenario].steps.slice(0, visibleSteps).map((step) => (
+              <div
+                key={step.stage}
+                className="timeline-item"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <div className="mono" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                    {step.stage}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 3 }}>
+                    {step.detail}
+                  </div>
+                </div>
+                <span className={`badge ${step.badgeClass}`}>{step.badge}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { ApiRequestError } from './client';
 import type {
   BulkReplayInput,
   BulkReplayResult,
@@ -30,6 +31,64 @@ function daysAgoIso(days: number): string {
 
 function dayDate(daysAgo: number): string {
   return new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+}
+
+function assertSafeTargetUrl(raw: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ApiRequestError({
+      type: 'about:blank',
+      title: 'Bad Request',
+      status: 400,
+      detail: 'url: invalid URL',
+    });
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ApiRequestError({
+      type: 'about:blank',
+      title: 'Bad Request',
+      status: 400,
+      detail: 'url: unsupported URL scheme (only http/https allowed)',
+    });
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new ApiRequestError({
+      type: 'about:blank',
+      title: 'Bad Request',
+      status: 400,
+      detail: 'url: URL userinfo is not allowed',
+    });
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isPrivateLiteral =
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::ffff:127.0.0.1' ||
+    host === '2130706433' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('169.254.') ||
+    host.startsWith('0x7f') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host.startsWith('fc') ||
+    host.startsWith('fd') ||
+    host.startsWith('fe80:');
+
+  if (isPrivateLiteral) {
+    throw new ApiRequestError({
+      type: 'about:blank',
+      title: 'Bad Request',
+      status: 400,
+      detail: 'url: target address is blocked by SSRF policy',
+    });
+  }
 }
 
 const DEMO_ORG_ID = '11111111-1111-4111-8111-111111111111';
@@ -97,6 +156,37 @@ export class DemoApiClient {
       created_by: null,
       created_at: daysAgoIso(25),
       updated_at: new Date(Date.now() - 29_000).toISOString(),
+    },
+    {
+      id: '22222222-2222-4222-8222-222222222204',
+      organization_id: DEMO_ORG_ID,
+      environment: 'production',
+      name: 'Auth JWKS Endpoint',
+      url: 'https://auth.acme.dev/.well-known/jwks.json',
+      method: 'GET',
+      header_names: [],
+      body: null,
+      interval_sec: 300,
+      timeout_ms: 10_000,
+      expected_status_min: 200,
+      expected_status_max: 299,
+      expect_body_contains: null,
+      expect_json_pointer: '/keys/0/kty',
+      expect_json_value: 'RSA',
+      degraded_ms: 1500,
+      degraded_threshold: 2,
+      failure_threshold: 2,
+      recovery_threshold: 2,
+      status: 'up',
+      consecutive_failures: 0,
+      consecutive_successes: 120,
+      consecutive_degraded: 0,
+      next_check_at: new Date(Date.now() + 190_000).toISOString(),
+      last_checked_at: new Date(Date.now() - 110_000).toISOString(),
+      is_public: true,
+      created_by: null,
+      created_at: daysAgoIso(45),
+      updated_at: new Date(Date.now() - 110_000).toISOString(),
     },
     {
       id: '22222222-2222-4222-8222-222222222203',
@@ -192,9 +282,22 @@ export class DemoApiClient {
       status: 'active',
       consecutive_dlq_count: 0,
       last_dlq_at: null,
-      secret_grace_until: null,
+      secret_grace_until: new Date(Date.now() + 18 * 3_600_000).toISOString(),
       created_at: daysAgoIso(20),
       updated_at: daysAgoIso(1),
+    },
+    {
+      id: '55555555-5555-4555-8555-555555555502',
+      organization_id: DEMO_ORG_ID,
+      environment: 'staging',
+      url: 'https://pagerduty.example/relaypulse/events',
+      subscribed_events: ['incident.opened', 'incident.acknowledged', 'monitor.degraded'],
+      status: 'auto_disabled',
+      consecutive_dlq_count: 25,
+      last_dlq_at: new Date(Date.now() - 45 * 60_000).toISOString(),
+      secret_grace_until: null,
+      created_at: daysAgoIso(12),
+      updated_at: new Date(Date.now() - 45 * 60_000).toISOString(),
     },
   ];
 
@@ -207,13 +310,13 @@ export class DemoApiClient {
       endpoint_id: '55555555-5555-4555-8555-555555555501',
       endpoint_url: 'https://hooks.slack.example/services/demo',
       status: 'dead_letter',
-      attempt_count: 1,
+      attempt_count: 7,
       next_attempt_at: new Date(Date.now() - 60_000).toISOString(),
       last_http_status: 503,
       last_latency_ms: 412,
       is_replay: false,
       replayed_from_id: null,
-      created_at: new Date(Date.now() - 30 * 60_000).toISOString(),
+      created_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
       updated_at: new Date(Date.now() - 60_000).toISOString(),
       event: {
         id: '77777777-7777-4777-8777-777777777701',
@@ -222,7 +325,7 @@ export class DemoApiClient {
           event_id: '77777777-7777-4777-8777-777777777701',
           type: 'incident.opened',
           api_version: '2026-01-01',
-          occurred_at: new Date(Date.now() - 30 * 60_000).toISOString(),
+          occurred_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
           organization_id: DEMO_ORG_ID,
           environment: 'production',
           data: {
@@ -231,7 +334,7 @@ export class DemoApiClient {
             reason: 'HTTP 503',
           },
         },
-        created_at: new Date(Date.now() - 30 * 60_000).toISOString(),
+        created_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
       },
       attempts: [
         {
@@ -245,10 +348,161 @@ export class DemoApiClient {
           },
           response_status: 503,
           response_headers: { 'content-type': 'application/json' },
-          response_body_preview: '{"error":"upstream temporarily unavailable"}',
+          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 1, next retry ~10s)"}',
+          latency_ms: 198,
+          error_reason: 'http 503',
+          attempted_at: new Date(Date.now() - 8 * 3_600_000).toISOString(),
+        },
+        {
+          id: 2,
+          attempt_number: 2,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666601',
+            'x-relaypulse-event': 'incident.opened',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 503,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 2, next retry ~30s)"}',
+          latency_ms: 215,
+          error_reason: 'http 503',
+          attempted_at: new Date(Date.now() - 8 * 3_600_000 + 11_000).toISOString(),
+        },
+        {
+          id: 3,
+          attempt_number: 3,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666601',
+            'x-relaypulse-event': 'incident.opened',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 503,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 3, next retry ~2m)"}',
+          latency_ms: 244,
+          error_reason: 'http 503',
+          attempted_at: new Date(Date.now() - 8 * 3_600_000 + 42_000).toISOString(),
+        },
+        {
+          id: 4,
+          attempt_number: 4,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666601',
+            'x-relaypulse-event': 'incident.opened',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 503,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 4, next retry ~10m)"}',
+          latency_ms: 301,
+          error_reason: 'http 503',
+          attempted_at: new Date(Date.now() - 8 * 3_600_000 + 165_000).toISOString(),
+        },
+        {
+          id: 5,
+          attempt_number: 5,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666601',
+            'x-relaypulse-event': 'incident.opened',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 503,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 5, next retry ~1h)"}',
+          latency_ms: 350,
+          error_reason: 'http 503',
+          attempted_at: new Date(Date.now() - 7 * 3_600_000).toISOString(),
+        },
+        {
+          id: 6,
+          attempt_number: 6,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666601',
+            'x-relaypulse-event': 'incident.opened',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 503,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"error":"upstream temporarily unavailable (attempt 6, next retry ~6h)"}',
+          latency_ms: 389,
+          error_reason: 'http 503',
+          attempted_at: new Date(Date.now() - 6 * 3_600_000).toISOString(),
+        },
+        {
+          id: 7,
+          attempt_number: 7,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666601',
+            'x-relaypulse-event': 'incident.opened',
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 503,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"error":"max attempts (7) exhausted -> moved to dead_letter"}',
           latency_ms: 412,
           error_reason: 'http 503',
-          attempted_at: new Date(Date.now() - 30 * 60_000).toISOString(),
+          attempted_at: new Date(Date.now() - 60_000).toISOString(),
+        },
+      ],
+    },
+    {
+      id: '66666666-6666-4666-8666-666666666602',
+      organization_id: DEMO_ORG_ID,
+      event_id: '77777777-7777-4777-8777-777777777702',
+      event_type: 'cert.expiring',
+      endpoint_id: '55555555-5555-4555-8555-555555555501',
+      endpoint_url: 'https://hooks.slack.example/services/demo',
+      status: 'delivered',
+      attempt_count: 1,
+      next_attempt_at: daysAgoIso(1),
+      last_http_status: 200,
+      last_latency_ms: 64,
+      is_replay: false,
+      replayed_from_id: null,
+      created_at: daysAgoIso(1),
+      updated_at: daysAgoIso(1),
+      event: {
+        id: '77777777-7777-4777-8777-777777777702',
+        type: 'cert.expiring',
+        payload: {
+          event_id: '77777777-7777-4777-8777-777777777702',
+          type: 'cert.expiring',
+          api_version: '2026-01-01',
+          occurred_at: daysAgoIso(1),
+          organization_id: DEMO_ORG_ID,
+          environment: 'production',
+          data: {
+            monitor_id: '22222222-2222-4222-8222-222222222204',
+            monitor_name: 'Auth JWKS Endpoint',
+            target_url: 'https://auth.acme.dev/.well-known/jwks.json',
+            days_remaining: 7,
+            threshold_days: 7,
+          },
+        },
+        created_at: daysAgoIso(1),
+      },
+      attempts: [
+        {
+          id: 8,
+          attempt_number: 1,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': '66666666-6666-4666-8666-666666666602',
+            'x-relaypulse-event': 'cert.expiring',
+            'x-relaypulse-signature': '[redacted dual-secret t=...,v1=...,v1=...]',
+          },
+          response_status: 200,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"ok":true,"dual_secret_verified":true}',
+          latency_ms: 64,
+          error_reason: null,
+          attempted_at: daysAgoIso(1),
         },
       ],
     },
@@ -269,6 +523,7 @@ export class DemoApiClient {
   }
 
   async createMonitor(input: CreateMonitorInput): Promise<MonitorView> {
+    assertSafeTargetUrl(input.url);
     const now = new Date().toISOString();
     const created: MonitorView = {
       id: crypto.randomUUID(),
@@ -306,6 +561,7 @@ export class DemoApiClient {
   }
 
   async patchMonitor(id: string, input: PatchMonitorInput): Promise<MonitorView> {
+    if (input.url) assertSafeTargetUrl(input.url);
     const idx = this.monitors.findIndex((m) => m.id === id);
     if (idx < 0) throw new Error('Monitor not found');
     const prev = this.monitors[idx];
@@ -406,6 +662,7 @@ export class DemoApiClient {
   }
 
   async createWebhook(input: CreateWebhookInput): Promise<WebhookCreatedView> {
+    assertSafeTargetUrl(input.url);
     const now = new Date().toISOString();
     const ep: WebhookEndpointView = {
       id: crypto.randomUUID(),
@@ -425,11 +682,17 @@ export class DemoApiClient {
   }
 
   async patchWebhook(id: string, input: PatchWebhookInput): Promise<WebhookEndpointView> {
+    if (input.url) assertSafeTargetUrl(input.url);
     const idx = this.webhooks.findIndex((w) => w.id === id);
     if (idx < 0) throw new Error('Webhook not found');
+    const prev = this.webhooks[idx];
     const updated: WebhookEndpointView = {
-      ...this.webhooks[idx],
+      ...prev,
       ...input,
+      consecutive_dlq_count:
+        input.status === 'active' && prev.status === 'auto_disabled'
+          ? 0
+          : prev.consecutive_dlq_count,
       updated_at: new Date().toISOString(),
     };
     this.webhooks[idx] = updated;
@@ -440,10 +703,14 @@ export class DemoApiClient {
     this.webhooks = this.webhooks.filter((w) => w.id !== id);
   }
 
-  async rotateWebhookSecret(): Promise<RotateSecretView> {
+  async rotateWebhookSecret(id: string): Promise<RotateSecretView> {
+    const graceUntil = new Date(Date.now() + 86_400_000).toISOString();
+    this.webhooks = this.webhooks.map((w) =>
+      w.id === id ? { ...w, secret_grace_until: graceUntil, updated_at: new Date().toISOString() } : w,
+    );
     return {
       secret: `whsec_demo_${crypto.randomUUID().replace(/-/g, '')}`,
-      secret_grace_until: new Date(Date.now() + 86_400_000).toISOString(),
+      secret_grace_until: graceUntil,
     };
   }
 
@@ -477,7 +744,7 @@ export class DemoApiClient {
         },
         attempts: [
           {
-            id: this.deliveries.length + 10,
+            id: this.deliveries.length + 20,
             attempt_number: 1,
             request_headers: {
               'content-type': 'application/json',
@@ -520,16 +787,36 @@ export class DemoApiClient {
     const orig = this.deliveries.find((d) => d.id === id);
     if (!orig) throw new Error('Delivery not found');
     const now = new Date().toISOString();
+    const replayId = crypto.randomUUID();
     const replay: DeliveryDetailView = {
       ...orig,
-      id: crypto.randomUUID(),
-      status: 'pending',
-      attempt_count: 0,
+      id: replayId,
+      status: 'delivered',
+      attempt_count: 1,
+      last_http_status: 200,
+      last_latency_ms: 68,
       is_replay: true,
       replayed_from_id: id,
       created_at: now,
       updated_at: now,
-      attempts: [],
+      attempts: [
+        {
+          id: this.deliveries.length + 30,
+          attempt_number: 1,
+          request_headers: {
+            'content-type': 'application/json',
+            'x-relaypulse-delivery-id': replayId,
+            'x-relaypulse-event': orig.event_type,
+            'x-relaypulse-signature': '[redacted]',
+          },
+          response_status: 200,
+          response_headers: { 'content-type': 'application/json' },
+          response_body_preview: '{"ok":true,"replayed":true}',
+          latency_ms: 68,
+          error_reason: null,
+          attempted_at: now,
+        },
+      ],
     };
     this.deliveries = [replay, ...this.deliveries];
     return replay;
@@ -569,17 +856,18 @@ export class DemoApiClient {
         environment: m.environment,
         status: m.status,
         last_checked_at: m.last_checked_at,
-        days: Array.from({ length: 30 }, (_, i) => {
-          const daysAgo = 29 - i;
+        days: Array.from({ length: 90 }, (_, i) => {
+          const daysAgo = 89 - i;
           const avg = m.status === 'degraded' ? 1620 : 140;
+          const hadDip = daysAgo === 2 || daysAgo === 19;
           return {
             day: dayDate(daysAgo),
             total_checks: 1440,
-            successful_checks: daysAgo === 2 ? 1433 : 1440,
-            uptime_pct: daysAgo === 2 ? 99.51 : 100,
+            successful_checks: hadDip ? 1433 : 1440,
+            uptime_pct: hadDip ? 99.51 : 100,
             avg_latency_ms: avg,
             p95_latency_ms: Math.round(avg * 1.45),
-            downtime_seconds: daysAgo === 2 ? 420 : 0,
+            downtime_seconds: hadDip ? 420 : 0,
           };
         }),
       })),
