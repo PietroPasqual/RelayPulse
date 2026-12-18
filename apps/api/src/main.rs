@@ -54,6 +54,14 @@ async fn main() {
         .await
         .expect("failed to connect to database");
 
+    if cfg.auto_migrate {
+        tracing::info!("AUTO_MIGRATE=true: running database migrations");
+        if let Err(e) = sqlx::migrate!("../../migrations").run(&db).await {
+            eprintln!("failed to run database migrations: {e}");
+            std::process::exit(1);
+        }
+    }
+
     if let Err(e) = relaypulse_api::db::self_check(&db).await {
         eprintln!(
             "database not migrated or login role is not a member of relaypulse_app / relaypulse_worker: {e}\n\

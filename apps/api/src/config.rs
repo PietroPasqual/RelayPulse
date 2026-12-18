@@ -44,15 +44,24 @@ pub struct Config {
     pub rollup_interval_secs: u64,
     /// Optional allowed CORS origin(s) (`CORS_ORIGIN`, comma-separated; unset = permissive `*`).
     pub cors_origin: Option<String>,
+    /// Whether to run embedded SQL migrations at startup before self_check (`AUTO_MIGRATE`, default false).
+    pub auto_migrate: bool,
 }
 
 impl Config {
-    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_TICK_SECS`, `CHECK_CONCURRENCY`, `ROLLUP_INTERVAL_SECS`, `CORS_ORIGIN`.
+    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` (or `PORT`) and optional `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_TICK_SECS`, `CHECK_CONCURRENCY`, `ROLLUP_INTERVAL_SECS`, `CORS_ORIGIN`, `AUTO_MIGRATE`.
     pub fn from_env() -> Result<Self, String> {
         fn var(name: &str) -> Result<String, String> {
             std::env::var(name).map_err(|_| format!("missing env var {name}"))
         }
-        let bind = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+        let bind = std::env::var("BIND_ADDR")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| match std::env::var("PORT") {
+                Ok(p) if !p.trim().is_empty() => format!("0.0.0.0:{}", p.trim()),
+                _ => "0.0.0.0:8080".to_string(),
+            });
         let refresh = match std::env::var("JWKS_REFRESH_SECS") {
             Ok(v) => v
                 .trim()
@@ -115,6 +124,10 @@ impl Config {
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
+        let auto_migrate = match std::env::var("AUTO_MIGRATE") {
+            Ok(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"),
+            Err(_) => false,
+        };
         Ok(Self {
             jwks_refresh: Duration::from_secs(refresh.max(MIN_JWKS_REFRESH_SECS)),
             database_url: var("DATABASE_URL")?,
@@ -132,6 +145,7 @@ impl Config {
             webhook_concurrency,
             rollup_interval_secs,
             cors_origin,
+            auto_migrate,
         })
     }
 }

@@ -94,6 +94,7 @@ fn build_cors_layer(cors_origin: Option<&str>) -> CorsLayer {
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
             HeaderName::from_static("idempotency-key"),
+            HeaderName::from_static("x-chaos-key"),
         ])
 }
 

@@ -15,5 +15,24 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://relaypulse:relaypulse@postgres:5432/relaypulse
+      AUTO_MIGRATE: "true"
+      BIND_ADDR: 0.0.0.0:8080
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-authenticated}
+      JWT_JWKS_URL: ${JWT_JWKS_URL:?Set JWT_JWKS_URL (e.g. your Supabase JWKS URL)}
+      MONITOR_HEADERS_KEY: ${MONITOR_HEADERS_KEY:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-false}
+    ports:
+      - "8080:8080"
+
 volumes:
   pgdata:

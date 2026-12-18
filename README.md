@@ -7,7 +7,9 @@ Multi-tenant uptime monitoring and check execution API (Rust, axum, sqlx, Postgr
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `DATABASE_URL` | yes | | Postgres connection string of the application's login role |
-| `BIND_ADDR` | no | `0.0.0.0:8080` | HTTP server listen address |
+| `BIND_ADDR` | no | `0.0.0.0:8080` | HTTP server listen address (falls back to `0.0.0.0:$PORT` if unset) |
+| `PORT` | no | `8080` | Listen port fallback when `BIND_ADDR` is unset (used by Fly.io/Render/Railway) |
+| `AUTO_MIGRATE` | no | `false` | Run embedded SQL migrations at startup before `self_check` (`true`/`1`) |
 | `JWT_AUDIENCE` | yes | | Expected `aud` claim on bearer JWTs |
 | `JWT_JWKS_URL` | yes | | HTTPS URL of the identity provider's JWKS |
 | `MONITOR_HEADERS_KEY` | yes | | Base64-encoded 32-byte AES-256-GCM key for encrypting monitor custom headers at rest |

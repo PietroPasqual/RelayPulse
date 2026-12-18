@@ -83,7 +83,10 @@ async fn cors_preflight_allows_configured_origin() {
                 .uri("/healthz")
                 .header(header::ORIGIN, "http://localhost:5173")
                 .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
-                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization,content-type")
+                .header(
+                    header::ACCESS_CONTROL_REQUEST_HEADERS,
+                    "authorization,content-type,idempotency-key,x-chaos-key",
+                )
                 .body(Body::empty())
                 .unwrap(),
         )
