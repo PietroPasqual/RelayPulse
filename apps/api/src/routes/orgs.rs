@@ -38,6 +38,8 @@ fn valid_slug(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+const MAX_CURSOR_MICROS: i64 = 253_402_300_799_000_000;
+
 const ORG_COLS: &str = "o.id, o.name, o.slug, o.status_page_enabled, \
     to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
 
@@ -120,8 +122,13 @@ async fn list_orgs(
             let raw = decode_cursor(c)?;
             let bad = || ApiError::BadRequest("invalid cursor".to_string());
             let (micros, id) = raw.split_once('.').ok_or_else(bad)?;
+            let micros = micros.parse::<i64>().map_err(|_| bad())?;
+            // Bound to years 1970..=9999 so the SQL interval arithmetic cannot overflow.
+            if !(0..=MAX_CURSOR_MICROS).contains(&micros) {
+                return Err(bad());
+            }
             Some((
-                micros.parse::<i64>().map_err(|_| bad())?,
+                micros,
                 Uuid::parse_str(id).map_err(|_| bad())?,
             ))
         }

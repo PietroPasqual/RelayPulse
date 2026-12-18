@@ -215,3 +215,46 @@ async fn cross_org_member_management_404(pool: PgPool) {
     patch(&pool, org, attacker, victim, "viewer").await.assert_problem(404);
     assert_eq!(role_of(&pool, org, victim).await.as_deref(), Some("developer"));
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn sole_owner_demote_self_409_checked_in_code(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (owner, dev) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, owner, "owner").await;
+    add_member(&pool, org, dev, "developer").await;
+    let r = patch(&pool, org, owner, owner, "admin").await;
+    r.assert_problem(409);
+    assert_eq!(r.body["detail"], "organization must keep at least one owner");
+    let r = send(test_app(pool.clone()), Method::DELETE, &member_uri(org, owner), Some(owner), None).await;
+    r.assert_problem(409);
+    assert_eq!(r.body["detail"], "organization must keep at least one owner");
+    assert_eq!(role_of(&pool, org, owner).await.as_deref(), Some("owner"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn owner_demotes_self_when_second_owner_exists_200(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, a, "owner").await;
+    add_member(&pool, org, b, "owner").await;
+    let r = patch(&pool, org, a, a, "admin").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(role_of(&pool, org, a).await.as_deref(), Some("admin"));
+    assert_eq!(role_of(&pool, org, b).await.as_deref(), Some("owner"));
+}
+
+/// With the DB trigger removed, the in-code check alone must still return 409.
+#[sqlx::test(migrations = "../../migrations")]
+async fn code_side_owner_check_works_without_trigger(pool: PgPool) {
+    sqlx::query("DROP TRIGGER enforce_min_one_owner ON organization_members")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let org = new_org(&pool).await;
+    let (owner, dev) = (Uuid::new_v4(), Uuid::new_v4());
+    add_member(&pool, org, owner, "owner").await;
+    add_member(&pool, org, dev, "developer").await;
+    patch(&pool, org, owner, owner, "admin").await.assert_problem(409);
+    send(test_app(pool.clone()), Method::DELETE, &member_uri(org, owner), Some(owner), None).await.assert_problem(409);
+    assert_eq!(role_of(&pool, org, owner).await.as_deref(), Some("owner"));
+}

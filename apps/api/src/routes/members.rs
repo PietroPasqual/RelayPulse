@@ -86,7 +86,7 @@ fn parse_user_id(raw: &str) -> Result<Uuid, ApiError> {
 fn map_write_error(e: sqlx::Error) -> ApiError {
     if let Some(d) = e.as_database_error() {
         if d.code().as_deref() == Some("P0001") && d.message() == "last_owner_required" {
-            return ApiError::Conflict("organization must keep at least one owner".to_string());
+            return last_owner_conflict();
         }
     }
     internal("member write", e)
@@ -96,15 +96,27 @@ fn map_write_error(e: sqlx::Error) -> ApiError {
 /// the org in a fixed order (same order the DB trigger uses) before the write.
 /// Without this, two concurrent owner demotions each lock their own target row
 /// first and then deadlock inside the trigger.
-async fn lock_owners(tx: &mut sqlx::PgConnection, org_id: Uuid) -> Result<(), ApiError> {
-    sqlx::query(
+async fn lock_owners(tx: &mut sqlx::PgConnection, org_id: Uuid) -> Result<Vec<Uuid>, ApiError> {
+    sqlx::query_scalar(
         "SELECT user_id FROM organization_members \
          WHERE organization_id = $1 AND role = 'owner' ORDER BY user_id FOR UPDATE",
     )
     .bind(org_id)
     .fetch_all(tx)
     .await
-    .map_err(|e| internal("lock owners", e))?;
+    .map_err(|e| internal("lock owners", e))
+}
+
+fn last_owner_conflict() -> ApiError {
+    ApiError::Conflict("organization must keep at least one owner".to_string())
+}
+
+/// In-code minimum-owner check on the locked owner set: the target is the only
+/// owner and would stop being one. The DB trigger remains the backstop.
+fn ensure_not_last_owner(owners: &[Uuid], target: Uuid) -> Result<(), ApiError> {
+    if owners.len() <= 1 && owners.contains(&target) {
+        return Err(last_owner_conflict());
+    }
     Ok(())
 }
 
@@ -153,7 +165,10 @@ async fn change_role(
     // For non-owners the update itself refuses owner targets, closing the race
     // between the check above and the write.
     let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
-    lock_owners(&mut tx, ctx.org_id).await?;
+    let owners = lock_owners(&mut tx, ctx.org_id).await?;
+    if new_role != Role::Owner {
+        ensure_not_last_owner(&owners, target_id)?;
+    }
     let res = sqlx::query(
         "UPDATE organization_members SET role = $3 \
          WHERE organization_id = $1 AND user_id = $2 AND ($4 OR role <> 'owner')",
@@ -191,7 +206,8 @@ async fn remove_member(
         return Err(ApiError::Forbidden);
     }
     let mut tx = state.db.begin().await.map_err(|e| internal("begin", e))?;
-    lock_owners(&mut tx, ctx.org_id).await?;
+    let owners = lock_owners(&mut tx, ctx.org_id).await?;
+    ensure_not_last_owner(&owners, target_id)?;
     let res = sqlx::query(
         "DELETE FROM organization_members \
          WHERE organization_id = $1 AND user_id = $2 AND ($3 OR role <> 'owner')",

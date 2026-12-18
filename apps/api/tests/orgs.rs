@@ -201,3 +201,18 @@ async fn delete_org_owner_only(pool: PgPool) {
     let m: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_members WHERE organization_id = $1").bind(org).fetch_one(&pool).await.unwrap();
     assert_eq!(m, 0);
 }
+
+fn hex(s: &str) -> String {
+    s.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn forged_out_of_range_cursor_400(pool: PgPool) {
+    let user = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    for micros in [i64::MAX.to_string(), i64::MIN.to_string(), "-1".to_string(), "253402300800000000".to_string()] {
+        let c = hex(&format!("{micros}.{id}"));
+        let r = send(test_app(pool.clone()), Method::GET, &format!("/api/v1/orgs?cursor={c}"), Some(user), None).await;
+        r.assert_problem(400);
+    }
+}
