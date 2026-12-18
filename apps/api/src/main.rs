@@ -4,12 +4,15 @@ use std::time::Duration;
 use relaypulse_api::{
     app,
     auth::HttpJwksSource,
+    rollups::run_rollup_loop,
     scheduler::{run_scheduler, SchedulerConfig},
     AppState, Config, JwtConfig, SsrfPolicy, SystemResolver,
 };
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
+
+const CHECK_RETENTION_DAYS: i32 = 30;
 
 async fn shutdown_signal() {
     let ctrl_c = async {
@@ -85,8 +88,8 @@ async fn main() {
         let _ = shutdown_tx.send(true);
     });
 
-    let scheduler_handle = if cfg.scheduler_enabled {
-        let mut rx = shutdown_rx.clone();
+    let (scheduler_handle, rollup_handle) = if cfg.scheduler_enabled {
+        let mut sched_rx = shutdown_rx.clone();
         let sched_cfg = SchedulerConfig {
             tick: Duration::from_secs(cfg.scheduler_tick_secs),
             concurrency: cfg.check_concurrency,
@@ -96,19 +99,36 @@ async fn main() {
             concurrency = cfg.check_concurrency,
             "starting check scheduler"
         );
-        Some(tokio::spawn(run_scheduler(
+        let sched = tokio::spawn(run_scheduler(
             db.clone(),
             header_cipher.clone(),
             SystemResolver,
             ssrf,
             sched_cfg,
             async move {
-                let _ = rx.wait_for(|&v| v).await;
+                let _ = sched_rx.wait_for(|&v| v).await;
             },
-        )))
+        ));
+
+        let mut rollup_rx = shutdown_rx.clone();
+        tracing::info!(
+            interval_secs = cfg.rollup_interval_secs,
+            retention_days = CHECK_RETENTION_DAYS,
+            "starting daily rollup and retention task"
+        );
+        let rollup = tokio::spawn(run_rollup_loop(
+            db.clone(),
+            Duration::from_secs(cfg.rollup_interval_secs),
+            CHECK_RETENTION_DAYS,
+            async move {
+                let _ = rollup_rx.wait_for(|&v| v).await;
+            },
+        ));
+
+        (Some(sched), Some(rollup))
     } else {
         tracing::info!("check scheduler disabled (SCHEDULER_ENABLED=false)");
-        None
+        (None, None)
     };
 
     let state = AppState {
@@ -134,6 +154,11 @@ async fn main() {
     if let Some(handle) = scheduler_handle {
         if let Err(e) = handle.await {
             tracing::error!(error = %e, "scheduler task panicked");
+        }
+    }
+    if let Some(handle) = rollup_handle {
+        if let Err(e) = handle.await {
+            tracing::error!(error = %e, "rollup task panicked");
         }
     }
 }

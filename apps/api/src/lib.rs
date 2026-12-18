@@ -9,6 +9,7 @@ pub mod metrics;
 pub mod monitor_input;
 pub mod monitor_state;
 pub mod rbac;
+pub mod rollups;
 pub mod routes;
 pub mod scheduler;
 pub mod ssrf;
