@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::orgs::{internal, lock_org};
 use crate::{
+    audit::{append_audit, AuditEntry},
     auth::AuthContext,
     db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
@@ -207,9 +208,27 @@ async fn create_monitor(
     .await
     .map_err(|e| internal("insert monitor", e))?;
 
+    let view = row_to_view(&row);
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "CREATE",
+            resource_type: "monitor",
+            resource_id: view.id.to_string(),
+            ip_address: None,
+            before_state: None,
+            after_state: serde_json::to_value(&view).ok(),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit monitor create", e))?;
+
     tx.commit().await.map_err(|e| internal("commit", e))?;
 
-    Ok((StatusCode::CREATED, Json(row_to_view(&row))))
+    Ok((StatusCode::CREATED, Json(view)))
 }
 
 #[derive(Deserialize)]
@@ -337,21 +356,20 @@ async fn patch_monitor(
         .await
         .map_err(|e| internal("begin", e))?;
 
-    let stored = sqlx::query(
-        "SELECT environment, method, body, timeout_ms, degraded_ms, \
-                expected_status_min, expected_status_max, \
-                expect_json_pointer, expect_json_value, \
-                status, consecutive_failures, consecutive_successes, consecutive_degraded \
+    let stored = sqlx::query(&format!(
+        "SELECT {MONITOR_COLS} \
          FROM monitors \
          WHERE organization_id = $1 AND id = $2 \
-         FOR UPDATE",
-    )
+         FOR UPDATE"
+    ))
     .bind(ctx.org_id)
     .bind(monitor_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| internal("lock monitor", e))?
     .ok_or(ApiError::NotFound)?;
+
+    let before_view = row_to_view(&stored);
 
     let stored_env_raw: String = stored.get("environment");
     let stored_env: Env = stored_env_raw.parse().map_err(|_| {
@@ -535,8 +553,26 @@ async fn patch_monitor(
     .await
     .map_err(|e| internal("update monitor", e))?;
 
+    let after_view = row_to_view(&row);
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "UPDATE",
+            resource_type: "monitor",
+            resource_id: monitor_id.to_string(),
+            ip_address: None,
+            before_state: serde_json::to_value(&before_view).ok(),
+            after_state: serde_json::to_value(&after_view).ok(),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit monitor update", e))?;
+
     tx.commit().await.map_err(|e| internal("commit", e))?;
-    Ok(Json(row_to_view(&row)))
+    Ok(Json(after_view))
 }
 
 async fn delete_monitor(
@@ -549,9 +585,9 @@ async fn delete_monitor(
         .await
         .map_err(|e| internal("begin", e))?;
 
-    let stored_env_raw: String = sqlx::query_scalar(
-        "SELECT environment FROM monitors WHERE organization_id = $1 AND id = $2 FOR UPDATE",
-    )
+    let stored = sqlx::query(&format!(
+        "SELECT {MONITOR_COLS} FROM monitors WHERE organization_id = $1 AND id = $2 FOR UPDATE"
+    ))
     .bind(ctx.org_id)
     .bind(monitor_id)
     .fetch_optional(&mut *tx)
@@ -559,7 +595,8 @@ async fn delete_monitor(
     .map_err(|e| internal("lock monitor", e))?
     .ok_or(ApiError::NotFound)?;
 
-    let stored_env: Env = stored_env_raw.parse().map_err(|_| {
+    let before_view = row_to_view(&stored);
+    let stored_env: Env = before_view.environment.parse().map_err(|_| {
         tracing::error!("unknown environment value in monitors");
         ApiError::Internal
     })?;
@@ -573,6 +610,23 @@ async fn delete_monitor(
         .execute(&mut *tx)
         .await
         .map_err(|e| internal("delete monitor", e))?;
+
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "DELETE",
+            resource_type: "monitor",
+            resource_id: monitor_id.to_string(),
+            ip_address: None,
+            before_state: serde_json::to_value(&before_view).ok(),
+            after_state: None,
+        },
+    )
+    .await
+    .map_err(|e| internal("audit monitor delete", e))?;
 
     tx.commit().await.map_err(|e| internal("commit", e))?;
     Ok(StatusCode::NO_CONTENT)

@@ -1,3 +1,4 @@
+pub mod audit;
 pub mod auth;
 pub mod backoff;
 pub mod checker;
@@ -6,6 +7,7 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod idempotency;
 pub mod metrics;
 pub mod monitor_input;
 pub mod monitor_state;
@@ -23,7 +25,7 @@ pub mod webhook_worker;
 use std::sync::Arc;
 
 use axum::{
-    http::{header, HeaderValue, Method},
+    http::{header, HeaderName, HeaderValue, Method},
     routing::get,
     Router,
 };
@@ -88,7 +90,11 @@ fn build_cors_layer(cors_origin: Option<&str>) -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("idempotency-key"),
+        ])
 }
 
 pub fn app(state: AppState) -> Router {

@@ -1,3 +1,5 @@
+pub mod api_keys;
+pub mod audit;
 pub mod deliveries;
 pub mod demo;
 pub mod incidents;
@@ -13,6 +15,8 @@ use crate::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(api_keys::router())
+        .merge(audit::router())
         .merge(orgs::router())
         .merge(members::router())
         .merge(monitors::router())

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::orgs::{internal, lock_org};
 use crate::{
+    audit::{append_audit, AuditEntry},
     auth::AuthContext,
     db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
@@ -210,6 +211,22 @@ async fn change_role(
     if res.rows_affected() == 0 {
         return Err(if actor_is_owner { ApiError::NotFound } else { ApiError::Forbidden });
     }
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "ROLE_CHANGE",
+            resource_type: "organization_member",
+            resource_id: target_id.to_string(),
+            ip_address: None,
+            before_state: Some(json!({ "user_id": target_id, "role": current.to_string() })),
+            after_state: Some(json!({ "user_id": target_id, "role": new_role.to_string() })),
+        },
+    )
+    .await
+    .map_err(|e| internal("audit member role_change", e))?;
     tx.commit().await.map_err(|e| internal("commit", e))?;
     Ok(Json(json!({
         "organization_id": ctx.org_id,
@@ -252,6 +269,22 @@ async fn remove_member(
     if res.rows_affected() == 0 {
         return Err(if actor_is_owner { ApiError::NotFound } else { ApiError::Forbidden });
     }
+    append_audit(
+        &mut tx,
+        AuditEntry {
+            organization_id: ctx.org_id,
+            actor_id: Some(ctx.user_id),
+            actor_type: "user",
+            action: "MEMBER_REMOVE",
+            resource_type: "organization_member",
+            resource_id: target_id.to_string(),
+            ip_address: None,
+            before_state: Some(json!({ "user_id": target_id, "role": current.to_string() })),
+            after_state: None,
+        },
+    )
+    .await
+    .map_err(|e| internal("audit member remove", e))?;
     tx.commit().await.map_err(|e| internal("commit", e))?;
     Ok(StatusCode::NO_CONTENT)
 }

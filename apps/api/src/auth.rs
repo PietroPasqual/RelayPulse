@@ -12,9 +12,15 @@ use axum::{
 };
 use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use sqlx::Row;
 use uuid::Uuid;
 
-use crate::{db::with_org, rbac::Role, ApiError, AppState, JwtConfig};
+use crate::{
+    db::{with_org, with_worker},
+    rbac::Role,
+    ApiError, AppState, JwtConfig,
+};
 
 pub use crate::config::JwksSource;
 
@@ -27,6 +33,21 @@ struct Claims {
     sub: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActorType {
+    User,
+    ApiKey,
+}
+
+impl ActorType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::ApiKey => "api_key",
+        }
+    }
+}
+
 /// Authenticated caller (valid bearer JWT). For routes that are not org-scoped.
 #[derive(Debug, Clone, Copy)]
 pub struct AuthUser {
@@ -34,12 +55,13 @@ pub struct AuthUser {
 }
 
 /// Authenticated caller within an organization taken from the `:org_id` path
-/// parameter. `role` is looked up in `organization_members`.
+/// parameter. `role` is looked up in `organization_members` (or derived from API key scopes).
 #[derive(Debug, Clone, Copy)]
 pub struct AuthContext {
     pub user_id: Uuid,
     pub org_id: Uuid,
     pub role: Role,
+    pub actor_type: ActorType,
 }
 
 /// Fetches the JWKS over HTTPS.
@@ -216,32 +238,88 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
+async fn extract_org_id(parts: &mut Parts, state: &AppState) -> Result<Uuid, ApiError> {
+    let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+        .await
+        .map_err(|e| match e {
+            // Client-supplied path segments that cannot be decoded (e.g. invalid UTF-8
+            // after percent-decoding) are a client error.
+            PathRejection::FailedToDeserializePathParams(_) => {
+                ApiError::BadRequest("invalid path parameter".to_string())
+            }
+            _ => {
+                tracing::error!("AuthContext used on a route without path params");
+                ApiError::Internal
+            }
+        })?;
+    let raw = params.get("org_id").ok_or_else(|| {
+        tracing::error!("AuthContext used on a route without :org_id");
+        ApiError::Internal
+    })?;
+    Uuid::parse_str(raw).map_err(|_| ApiError::BadRequest("invalid organization id".to_string()))
+}
+
 impl FromRequestParts<AppState> for AuthContext {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         // Authenticate first so unauthenticated callers learn nothing about routes/params.
-        let AuthUser { user_id } = AuthUser::from_request_parts(parts, state).await?;
+        let token = bearer_token(parts)?;
 
-        let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+        if token.starts_with("rp_live_") {
+            let key_hash = hex::encode(Sha256::digest(token.as_bytes()));
+            let lookup_err = |e: sqlx::Error| {
+                tracing::error!(error = %e, "api key lookup failed");
+                ApiError::Internal
+            };
+            let mut tx = with_worker(&state.db).await.map_err(lookup_err)?;
+            let row = sqlx::query(
+                "SELECT id, organization_id, scopes, (revoked_at IS NOT NULL) AS is_revoked \
+                 FROM api_keys WHERE key_hash = $1",
+            )
+            .bind(&key_hash)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(|e| match e {
-                // Client-supplied path segments that cannot be decoded (e.g. invalid UTF-8
-                // after percent-decoding) are a client error.
-                PathRejection::FailedToDeserializePathParams(_) => {
-                    ApiError::BadRequest("invalid path parameter".to_string())
-                }
-                _ => {
-                    tracing::error!("AuthContext used on a route without path params");
-                    ApiError::Internal
-                }
-            })?;
-        let raw = params.get("org_id").ok_or_else(|| {
-            tracing::error!("AuthContext used on a route without :org_id");
-            ApiError::Internal
-        })?;
-        let org_id = Uuid::parse_str(raw)
-            .map_err(|_| ApiError::BadRequest("invalid organization id".to_string()))?;
+            .map_err(lookup_err)?;
+
+            let row = row.ok_or(ApiError::Unauthorized)?;
+            let is_revoked: bool = row.get("is_revoked");
+            if is_revoked {
+                return Err(ApiError::Unauthorized);
+            }
+
+            let org_id = extract_org_id(parts, state).await?;
+            let key_org_id: Uuid = row.get("organization_id");
+            if key_org_id != org_id {
+                return Err(ApiError::NotFound);
+            }
+
+            let key_id: Uuid = row.get("id");
+            let scopes: Vec<String> = row.get("scopes");
+
+            sqlx::query("UPDATE api_keys SET last_used_at = now() WHERE id = $1")
+                .bind(key_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(lookup_err)?;
+            tx.commit().await.map_err(lookup_err)?;
+
+            let role = if scopes.iter().any(|s| s == "admin") {
+                Role::Admin
+            } else {
+                Role::Developer
+            };
+
+            return Ok(AuthContext {
+                user_id: key_id,
+                org_id,
+                role,
+                actor_type: ActorType::ApiKey,
+            });
+        }
+
+        let user_id = state.jwt.authenticate(token).await?;
+        let org_id = extract_org_id(parts, state).await?;
 
         let lookup_err = |e: sqlx::Error| {
             tracing::error!(error = %e, "membership lookup failed");
@@ -264,7 +342,12 @@ impl FromRequestParts<AppState> for AuthContext {
             tracing::error!("unknown role value in organization_members");
             ApiError::Internal
         })?;
-        Ok(AuthContext { user_id, org_id, role })
+        Ok(AuthContext {
+            user_id,
+            org_id,
+            role,
+            actor_type: ActorType::User,
+        })
     }
 }
 
