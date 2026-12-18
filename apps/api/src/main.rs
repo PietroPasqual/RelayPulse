@@ -39,7 +39,8 @@ async fn main() {
 
     relaypulse_api::auth::spawn_jwks_refresh(jwt.clone(), source.clone(), cfg.jwks_refresh);
 
-    let state = AppState { db, jwt };
+    let header_cipher = Arc::new(cfg.monitor_headers_key);
+    let state = AppState { db, jwt, header_cipher };
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await
         .expect("failed to bind");

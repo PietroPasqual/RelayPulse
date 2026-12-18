@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod config;
+pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod extract;
@@ -8,17 +9,21 @@ pub mod rbac;
 pub mod routes;
 pub mod ssrf;
 
+use std::sync::Arc;
+
 use axum::{routing::get, Router};
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
 pub use config::{Config, JwksSource, JwtConfig};
+pub use crypto::{CryptoError, HeaderCipher};
 pub use error::ApiError;
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: PgPool,
     pub jwt: JwtConfig,
+    pub header_cipher: Arc<HeaderCipher>,
 }
 
 async fn healthz() -> &'static str {

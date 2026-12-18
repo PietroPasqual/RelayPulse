@@ -1,7 +1,10 @@
 #![allow(dead_code)]
 //! Shared integration-test helpers (token signing, fixed JWKS, request helpers).
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     body::Body,
@@ -10,18 +13,24 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use jsonwebtoken::{jwk::JwkSet, Algorithm, EncodingKey, Header};
-use relaypulse_api::{app, AppState, JwtConfig};
+use relaypulse_api::{app, AppState, HeaderCipher, JwtConfig};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
 pub const AUD: &str = "relaypulse";
+/// Fixed 32-byte key (0x42 repeated) encoded as base64 for tests.
+pub const TEST_HEADERS_KEY: &str = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=";
 pub const RSA_PEM: &[u8] = include_bytes!("../fixtures/test_rsa.pem");
 pub const OTHER_RSA_PEM: &[u8] = include_bytes!("../fixtures/other_rsa.pem");
 pub const EC_PEM: &[u8] = include_bytes!("../fixtures/test_ec_pkcs8.pem");
 pub const JWKS: &str = include_str!("../fixtures/jwks.json");
 pub const JWKS_OTHER_RSA: &str = include_str!("../fixtures/jwks_other_rsa.json");
+
+pub fn test_header_cipher() -> Arc<HeaderCipher> {
+    Arc::new(HeaderCipher::from_base64(TEST_HEADERS_KEY).expect("valid test key"))
+}
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
@@ -56,7 +65,11 @@ pub fn good_token(sub: Uuid) -> String {
 
 /// The real application router with the fixed test JWKS.
 pub fn test_app(pool: PgPool) -> Router {
-    app(AppState { db: pool, jwt: JwtConfig::with_jwks(AUD.to_string(), jwks(JWKS)) })
+    app(AppState {
+        db: pool,
+        jwt: JwtConfig::with_jwks(AUD.to_string(), jwks(JWKS)),
+        header_cipher: test_header_cipher(),
+    })
 }
 
 pub struct Resp {

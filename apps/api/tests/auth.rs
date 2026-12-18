@@ -78,7 +78,11 @@ fn router(pool: PgPool, jwt: JwtConfig) -> Router {
     Router::new()
         .route("/orgs/{org_id}/whoami", get(whoami))
         .route("/me", get(me))
-        .with_state(AppState { db: pool, jwt })
+        .with_state(AppState {
+            db: pool,
+            jwt,
+            header_cipher: common::test_header_cipher(),
+        })
 }
 
 fn default_router(pool: PgPool) -> Router {

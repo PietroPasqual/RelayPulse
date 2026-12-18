@@ -8,6 +8,8 @@ use std::{
 
 use jsonwebtoken::jwk::JwkSet;
 
+use crate::crypto::HeaderCipher;
+
 const DEFAULT_JWKS_REFRESH_SECS: u64 = 600;
 const MIN_JWKS_REFRESH_SECS: u64 = 60;
 
@@ -19,10 +21,12 @@ pub struct Config {
     pub bind_addr: SocketAddr,
     /// Background JWKS refresh interval (`JWKS_REFRESH_SECS`, default 600, minimum 60).
     pub jwks_refresh: Duration,
+    /// AES-256-GCM key for encrypting monitor custom headers (`MONITOR_HEADERS_KEY`).
+    pub monitor_headers_key: HeaderCipher,
 }
 
 impl Config {
-    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`.
+    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`.
     pub fn from_env() -> Result<Self, String> {
         fn var(name: &str) -> Result<String, String> {
             std::env::var(name).map_err(|_| format!("missing env var {name}"))
@@ -35,6 +39,9 @@ impl Config {
                 .map_err(|e| format!("invalid JWKS_REFRESH_SECS {v:?}: {e}"))?,
             Err(_) => DEFAULT_JWKS_REFRESH_SECS,
         };
+        let raw_key = var("MONITOR_HEADERS_KEY")?;
+        let monitor_headers_key = HeaderCipher::from_base64(&raw_key)
+            .map_err(|e| format!("invalid MONITOR_HEADERS_KEY: {e}"))?;
         Ok(Self {
             jwks_refresh: Duration::from_secs(refresh.max(MIN_JWKS_REFRESH_SECS)),
             database_url: var("DATABASE_URL")?,
@@ -43,6 +50,7 @@ impl Config {
             bind_addr: bind
                 .parse()
                 .map_err(|e| format!("invalid BIND_ADDR {bind:?}: {e}"))?,
+            monitor_headers_key,
         })
     }
 }
