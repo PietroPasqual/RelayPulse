@@ -5,6 +5,7 @@ pub mod error;
 pub mod extract;
 pub mod rbac;
 pub mod routes;
+pub mod ssrf;
 
 use axum::{routing::get, Router};
 use sqlx::PgPool;
