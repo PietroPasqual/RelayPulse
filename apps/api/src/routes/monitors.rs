@@ -14,6 +14,7 @@ use crate::{
     auth::AuthContext,
     db::with_org,
     extract::{clamp_limit, decode_cursor, encode_cursor, ApiJson, ApiQuery},
+    metrics::{query_monitor_metrics, MetricsWindow, MonitorMetrics},
     monitor_input::{validate_create, validate_patch, CreateMonitor, FieldError, PatchMonitor, PatchStatus},
     monitor_state::{resume, MonitorState, MonitorStatus},
     rbac::{can, Action, Env},
@@ -30,6 +31,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/orgs/{org_id}/monitors/{monitor_id}",
             get(get_monitor).patch(patch_monitor).delete(delete_monitor),
+        )
+        .route(
+            "/api/v1/orgs/{org_id}/monitors/{monitor_id}/metrics",
+            get(get_monitor_metrics),
         )
 }
 
@@ -571,4 +576,42 @@ async fn delete_monitor(
 
     tx.commit().await.map_err(|e| internal("commit", e))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MetricsParams {
+    window: Option<String>,
+}
+
+async fn get_monitor_metrics(
+    State(state): State<AppState>,
+    ctx: AuthContext,
+    Path((_org, monitor_raw)): Path<(String, String)>,
+    ApiQuery(p): ApiQuery<MetricsParams>,
+) -> Result<Json<MonitorMetrics>, ApiError> {
+    let window: MetricsWindow = p.window.as_deref().unwrap_or("24h").parse()?;
+    let monitor_id = parse_monitor_id(&monitor_raw)?;
+
+    let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
+        .await
+        .map_err(|e| internal("begin", e))?;
+
+    let exists: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM monitors WHERE organization_id = $1 AND id = $2",
+    )
+    .bind(ctx.org_id)
+    .bind(monitor_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| internal("get monitor", e))?;
+    if exists.is_none() {
+        return Err(ApiError::NotFound);
+    }
+
+    let metrics = query_monitor_metrics(&mut tx, ctx.org_id, monitor_id, window)
+        .await
+        .map_err(|e| internal("query metrics", e))?;
+
+    tx.commit().await.map_err(|e| internal("commit", e))?;
+    Ok(Json(metrics))
 }
