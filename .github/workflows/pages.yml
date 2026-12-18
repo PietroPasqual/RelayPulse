@@ -44,6 +44,8 @@ jobs:
         env:
           VITE_BASE_PATH: /RelayPulse/
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://relaypulse-api.fly.dev' }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://fbryarvnysixpttphqbj.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'sb_publishable_VqyfRDwBK_2_0IizAggZbQ_m0vbDJwr' }}
         run: npm run build
 
       - name: Add SPA 404 fallback

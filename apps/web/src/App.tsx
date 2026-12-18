@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Session } from '@supabase/supabase-js';
 import { ApiClient } from './api/client';
 import { DemoApiClient } from './api/demoClient';
+import { supabase } from './auth/supabase';
+import { LoginPanel } from './components/LoginPanel';
 import { Layout, type ConnectionSettings, type NavTab } from './components/Layout';
 import { ChaosPage } from './pages/ChaosPage';
 import { IncidentsPage } from './pages/IncidentsPage';
@@ -109,6 +112,42 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Supabase session -> bearer token. Supabase refreshes the JWT itself, so every
+  // refresh lands here and keeps the API token current.
+  const onSessionChange = useCallback((session: Session | null) => {
+    setSettings((prev) => {
+      if (!session) return prev.token ? { ...prev, token: '' } : prev;
+      if (prev.token === session.access_token && !prev.demoMode) return prev;
+      return { ...prev, token: session.access_token, demoMode: false };
+    });
+  }, []);
+
+  // With a token but no organization selected yet, pick the user's first org,
+  // or create a personal one on first login.
+  const bootstrapOrgRef = useMemo(() => ({ running: false }), []);
+  useEffect(() => {
+    if (!supabase || !settings.token || settings.orgId || bootstrapOrgRef.running) return;
+    bootstrapOrgRef.running = true;
+    const api = new ApiClient({ baseUrl: settings.baseUrl, token: settings.token, orgId: '' });
+    (async () => {
+      try {
+        const { items } = await api.listOrgs();
+        let orgId = items[0]?.id;
+        if (!orgId) {
+          const email = (await supabase?.auth.getUser())?.data.user?.email ?? 'minha';
+          const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+          const slug = `${base.slice(0, 24) || 'org'}-${Math.random().toString(36).slice(2, 8)}`;
+          orgId = (await api.createOrg('Minha organização', slug)).id;
+        }
+        setSettings((prev) => (prev.orgId ? prev : { ...prev, orgId }));
+      } catch (err) {
+        console.error('Falha ao carregar organizações', err);
+      } finally {
+        bootstrapOrgRef.running = false;
+      }
+    })();
+  }, [settings.token, settings.orgId, settings.baseUrl, bootstrapOrgRef]);
+
   const demoClient = useMemo(() => new DemoApiClient(), []);
   const liveClient = useMemo(() => new ApiClient(settings), [settings]);
   const client = (settings.demoMode ? demoClient : liveClient) as unknown as ApiClient;
@@ -122,6 +161,8 @@ export default function App() {
         settings={settings}
         onUpdateSettings={setSettings}
       >
+        <LoginPanel onSessionChange={onSessionChange} />
+
         {activeTab === 'monitors' && (
           <MonitorsPage client={client} isConfigured={isConfigured} />
         )}
