@@ -421,3 +421,33 @@ async fn other_roles_with_table_grants_are_default_denied(pool: PgPool) {
     sqlx::query(&format!("DROP OWNED BY {role}")).execute(&pool).await.unwrap();
     sqlx::query(&format!("DROP ROLE {role}")).execute(&pool).await.unwrap();
 }
+
+/// Member writes lock the org row FOR SHARE and org deletion FOR UPDATE; the
+/// policies must allow that for the current org (and only that org).
+#[sqlx::test(migrations = "../../migrations")]
+async fn org_row_locks_allowed_only_for_current_org(pool: PgPool) {
+    let s = seed(&pool).await;
+    // user_a also belongs to org B, so org B rows are visible via the user_id arm.
+    sqlx::query("INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'viewer')")
+        .bind(s.org_b)
+        .bind(s.user_a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = with_org(&pool, Some(s.org_a), Some(s.user_a)).await.unwrap();
+    for mode in ["FOR SHARE", "FOR UPDATE"] {
+        let own: Option<i32> = sqlx::query_scalar(&format!("SELECT 1 FROM organizations WHERE id = $1 {mode}"))
+            .bind(s.org_a)
+            .fetch_optional(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(own, Some(1), "{mode} on the current org");
+        let other: Option<i32> = sqlx::query_scalar(&format!("SELECT 1 FROM organizations WHERE id = $1 {mode}"))
+            .bind(s.org_b)
+            .fetch_optional(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(other, None, "{mode} must not lock another org");
+    }
+    tx.rollback().await.unwrap();
+}

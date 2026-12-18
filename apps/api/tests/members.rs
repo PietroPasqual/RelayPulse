@@ -297,14 +297,19 @@ async fn cross_org_target_idor_404_and_row_unchanged(pool: PgPool) {
 
 /// Waits (polling pg_stat_activity, no fixed sleep) until some backend is blocked on a lock.
 async fn wait_for_lock_waiter(pool: &PgPool) {
-    for _ in 0..200 {
+    wait_for_lock_waiters(pool, 1).await
+}
+
+/// Waits until at least `want` backends are blocked on a lock.
+async fn wait_for_lock_waiters(pool: &PgPool, want: i64) {
+    for _ in 0..500 {
         let n: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
         )
         .fetch_one(pool)
         .await
         .unwrap();
-        if n > 0 {
+        if n >= want {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -378,4 +383,53 @@ async fn add_member_in(tx: &mut sqlx::PgConnection, org: Uuid, user: Uuid, role:
         .execute(tx)
         .await
         .unwrap();
+}
+
+/// A member PATCH racing an org DELETE used to deadlock (40P01) and the loser got 500.
+/// Row locks are held on the owners so both requests authenticate and then queue:
+/// the PATCH first (it will get the owner locks first), the DELETE second. The
+/// non-owner target sorts before the owner so the cascade delete locks it first.
+#[sqlx::test(migrations = "../../migrations")]
+async fn member_patch_racing_org_delete_never_500(pool: PgPool) {
+    let org = new_org(&pool).await;
+    let (dev, owner) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    add_member(&pool, org, dev, "developer").await;
+    add_member(&pool, org, owner, "owner").await;
+
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT user_id FROM organization_members WHERE organization_id = $1 AND role = 'owner' FOR UPDATE")
+        .bind(org)
+        .fetch_all(&mut *gate)
+        .await
+        .unwrap();
+    let patch_req = tokio::spawn({
+        let pool = pool.clone();
+        async move { patch(&pool, org, owner, dev, "viewer").await }
+    });
+    wait_for_lock_waiters(&pool, 1).await;
+    let delete_req = tokio::spawn({
+        let pool = pool.clone();
+        async move { send(test_app(pool), Method::DELETE, &format!("/api/v1/orgs/{org}"), Some(owner), None).await }
+    });
+    wait_for_lock_waiters(&pool, 2).await;
+    gate.commit().await.unwrap();
+    let (p, d) = (patch_req.await.unwrap(), delete_req.await.unwrap());
+
+    assert!([200, 404, 503].contains(&p.status.as_u16()), "patch: {} {}", p.status, p.body);
+    assert!([204, 404, 503].contains(&d.status.as_u16()), "delete: {} {}", d.status, d.body);
+    if p.status.as_u16() == 503 || d.status.as_u16() == 503 {
+        // retryable outcome: the loser did nothing
+    } else {
+        let orgs: i64 = sqlx::query_scalar("SELECT count(*) FROM organizations WHERE id = $1")
+            .bind(org)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let members: i64 = sqlx::query_scalar("SELECT count(*) FROM organization_members WHERE organization_id = $1")
+            .bind(org)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!((orgs, members), (0, 0), "org delete must win cleanly");
+    }
 }

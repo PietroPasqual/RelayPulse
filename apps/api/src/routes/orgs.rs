@@ -23,7 +23,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/orgs/{org_id}", delete(delete_org))
 }
 
+/// Maps an unexpected database error: transient lock contention becomes a
+/// retryable 503, everything else a logged 500.
 pub(crate) fn internal(what: &'static str, e: sqlx::Error) -> ApiError {
+    if let Some(retry) = crate::error::contention(&e) {
+        tracing::warn!(error = %e, "{what}: lock contention");
+        return retry;
+    }
     tracing::error!(error = %e, "{what}");
     ApiError::Internal
 }
@@ -191,6 +197,9 @@ async fn delete_org(
     let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
+    // Lock the org row first (same order as member writes) so this cannot deadlock
+    // against a concurrent member write holding row locks on the org's members.
+    lock_org(&mut tx, ctx.org_id, "FOR UPDATE").await?;
     let res = sqlx::query("DELETE FROM organizations WHERE id = $1")
         .bind(ctx.org_id)
         .execute(&mut *tx)
@@ -201,4 +210,21 @@ async fn delete_org(
         return Err(ApiError::NotFound);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Locks the organization row (`FOR SHARE` for member writes, `FOR UPDATE` for org
+/// deletion). Every write path takes this lock before any member-row lock, giving a
+/// single lock order. A missing/invisible org (e.g. just deleted) is a 404.
+pub(crate) async fn lock_org(
+    tx: &mut sqlx::PgConnection,
+    org_id: Uuid,
+    mode: &'static str,
+) -> Result<(), ApiError> {
+    debug_assert!(mode == "FOR SHARE" || mode == "FOR UPDATE");
+    let found: Option<i32> = sqlx::query_scalar(&format!("SELECT 1 FROM organizations WHERE id = $1 {mode}"))
+        .bind(org_id)
+        .fetch_optional(tx)
+        .await
+        .map_err(|e| internal("lock organization", e))?;
+    found.map(|_| ()).ok_or(ApiError::NotFound)
 }

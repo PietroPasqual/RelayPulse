@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::orgs::internal;
+use super::orgs::{internal, lock_org};
 use crate::{
     auth::AuthContext,
     db::with_org,
@@ -190,6 +190,7 @@ async fn change_role(
     let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
+    lock_org(&mut tx, ctx.org_id, "FOR SHARE").await?;
     let owners = lock_owners(&mut tx, ctx.org_id).await?;
     ensure_actor_still_owner(actor_is_owner, &owners, ctx.user_id)?;
     if new_role != Role::Owner {
@@ -234,6 +235,7 @@ async fn remove_member(
     let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
+    lock_org(&mut tx, ctx.org_id, "FOR SHARE").await?;
     let owners = lock_owners(&mut tx, ctx.org_id).await?;
     ensure_actor_still_owner(actor_is_owner, &owners, ctx.user_id)?;
     ensure_not_last_owner(&owners, target_id)?;
