@@ -3,6 +3,7 @@ pub mod members;
 pub mod monitors;
 pub mod orgs;
 pub mod public_status;
+pub mod webhooks;
 
 use axum::Router;
 
@@ -15,4 +16,5 @@ pub fn router() -> Router<AppState> {
         .merge(monitors::router())
         .merge(incidents::router())
         .merge(public_status::router())
+        .merge(webhooks::router())
 }
