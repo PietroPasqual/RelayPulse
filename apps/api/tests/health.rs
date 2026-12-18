@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{body::Body, http::{header, Request, StatusCode}};
 use http_body_util::BodyExt;
-use relaypulse_api::{app, AppState, HeaderCipher, JwtConfig, SsrfPolicy, SystemResolver};
+use relaypulse_api::{app, app_with_cors, AppState, HeaderCipher, JwtConfig, SsrfPolicy, SystemResolver};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
@@ -45,4 +45,73 @@ async fn unknown_route_is_problem_json() {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["status"], 404);
     assert!(v["type"].is_string() && v["title"].is_string() && v["detail"].is_string());
+}
+
+#[tokio::test]
+async fn cors_preflight_allows_configured_origin() {
+    let res = app(state())
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/healthz")
+                .header(header::ORIGIN, "http://localhost:5173")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        res.status() == StatusCode::OK || res.status() == StatusCode::NO_CONTENT,
+        "expected 200 or 204, got {}",
+        res.status()
+    );
+    assert!(
+        res.headers().contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        "missing access-control-allow-origin header"
+    );
+
+    let configured = app_with_cors(
+        state(),
+        Some("http://localhost:5173, https://app.example.com"),
+    );
+    let allowed = configured
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/healthz")
+                .header(header::ORIGIN, "http://localhost:5173")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization,content-type")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        allowed.status() == StatusCode::OK || allowed.status() == StatusCode::NO_CONTENT,
+        "expected 200 or 204, got {}",
+        allowed.status()
+    );
+    assert_eq!(
+        allowed.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "http://localhost:5173"
+    );
+
+    let disallowed = configured
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/healthz")
+                .header(header::ORIGIN, "https://evil.example.com")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(!disallowed
+        .headers()
+        .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
 }

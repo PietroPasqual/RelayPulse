@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use relaypulse_api::{
-    app,
+    app_with_cors,
     auth::HttpJwksSource,
     rollups::run_rollup_loop,
     scheduler::{run_scheduler, SchedulerConfig},
@@ -166,7 +166,7 @@ async fn main() {
     tracing::info!("listening on {}", cfg.bind_addr);
 
     let mut server_rx = shutdown_rx.clone();
-    axum::serve(listener, app(state))
+    axum::serve(listener, app_with_cors(state, cfg.cors_origin.as_deref()))
         .with_graceful_shutdown(async move {
             let _ = server_rx.wait_for(|&v| v).await;
         })

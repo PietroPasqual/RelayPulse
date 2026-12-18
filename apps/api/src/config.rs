@@ -42,10 +42,12 @@ pub struct Config {
     pub webhook_concurrency: usize,
     /// Daily rollup and check retention purge interval in seconds (`ROLLUP_INTERVAL_SECS`, default 3600, minimum 1).
     pub rollup_interval_secs: u64,
+    /// Optional allowed CORS origin(s) (`CORS_ORIGIN`, comma-separated; unset = permissive `*`).
+    pub cors_origin: Option<String>,
 }
 
 impl Config {
-    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_TICK_SECS`, `CHECK_CONCURRENCY`, `ROLLUP_INTERVAL_SECS`.
+    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` and optional `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_TICK_SECS`, `CHECK_CONCURRENCY`, `ROLLUP_INTERVAL_SECS`, `CORS_ORIGIN`.
     pub fn from_env() -> Result<Self, String> {
         fn var(name: &str) -> Result<String, String> {
             std::env::var(name).map_err(|_| format!("missing env var {name}"))
@@ -109,6 +111,10 @@ impl Config {
                 .max(1),
             Err(_) => DEFAULT_ROLLUP_INTERVAL_SECS,
         };
+        let cors_origin = std::env::var("CORS_ORIGIN")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         Ok(Self {
             jwks_refresh: Duration::from_secs(refresh.max(MIN_JWKS_REFRESH_SECS)),
             database_url: var("DATABASE_URL")?,
@@ -125,6 +131,7 @@ impl Config {
             webhook_tick_secs,
             webhook_concurrency,
             rollup_interval_secs,
+            cors_origin,
         })
     }
 }
