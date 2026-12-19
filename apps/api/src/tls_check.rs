@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
@@ -29,6 +29,21 @@ pub enum TlsCheckError {
     X509(String),
 }
 
+pub fn shared_tls_config() -> Arc<ClientConfig> {
+    static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    Arc::clone(CONFIG.get_or_init(|| {
+        let mut roots = RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("valid default TLS protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Arc::new(config)
+    }))
+}
+
 pub fn expiry_bucket(days_remaining: i64) -> Option<i32> {
     if days_remaining <= 7 {
         Some(7)
@@ -51,9 +66,7 @@ pub async fn inspect_tls_cert(
     server_name: &str,
     timeout: Duration,
 ) -> Result<TlsCertInfo, TlsCheckError> {
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    inspect_tls_cert_with_roots(addr, server_name, timeout, roots).await
+    inspect_tls_cert_with_config(addr, server_name, timeout, shared_tls_config()).await
 }
 
 pub async fn inspect_tls_cert_with_roots(
@@ -62,17 +75,25 @@ pub async fn inspect_tls_cert_with_roots(
     timeout: Duration,
     roots: RootCertStore,
 ) -> Result<TlsCertInfo, TlsCheckError> {
-    let server_name = ServerName::try_from(server_name.to_string())
-        .map_err(|_| TlsCheckError::InvalidServerName(server_name.to_string()))?;
-
     let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| TlsCheckError::X509(e.to_string()))?
         .with_root_certificates(roots)
         .with_no_client_auth();
+    inspect_tls_cert_with_config(addr, server_name, timeout, Arc::new(config)).await
+}
 
-    let connector = TlsConnector::from(Arc::new(config));
+async fn inspect_tls_cert_with_config(
+    addr: SocketAddr,
+    server_name: &str,
+    timeout: Duration,
+    config: Arc<ClientConfig>,
+) -> Result<TlsCertInfo, TlsCheckError> {
+    let server_name = ServerName::try_from(server_name.to_string())
+        .map_err(|_| TlsCheckError::InvalidServerName(server_name.to_string()))?;
+
+    let connector = TlsConnector::from(config);
     let start = Instant::now();
 
     let tls_stream = tokio::time::timeout(timeout, async {

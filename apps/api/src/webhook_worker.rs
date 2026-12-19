@@ -375,6 +375,7 @@ pub async fn deliver_one<R: Resolver>(
     });
 
     let mut client_builder = reqwest::Client::builder()
+        .use_preconfigured_tls((*crate::tls_check::shared_tls_config()).clone())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(DELIVERY_TIMEOUT);
 

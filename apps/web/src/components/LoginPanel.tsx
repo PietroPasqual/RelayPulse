@@ -1,19 +1,38 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import type { OrgSummary } from '../api/types';
 import { supabase } from '../auth/supabase';
 
 interface LoginPanelProps {
   onSessionChange: (session: Session | null) => void;
   orgError?: string | null;
+  orgs?: OrgSummary[];
+  selectedOrgId?: string;
+  onSelectOrg?: (orgId: string) => void;
+  onCreateOrg?: (name: string) => Promise<void>;
+  onRetryOrgs?: () => void;
+  orgLoading?: boolean;
 }
 
-export function LoginPanel({ onSessionChange, orgError }: LoginPanelProps) {
+export function LoginPanel({
+  onSessionChange,
+  orgError,
+  orgs = [],
+  selectedOrgId = '',
+  onSelectOrg,
+  onCreateOrg,
+  onRetryOrgs,
+  orgLoading = false,
+}: LoginPanelProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [creatingOrg, setCreatingOrg] = useState(false);
+  const [newOrgName, setNewOrgName] = useState('');
+  const [orgBusy, setOrgBusy] = useState(false);
 
   useEffect(() => {
     if (!supabase) return;
@@ -56,24 +75,118 @@ export function LoginPanel({ onSessionChange, orgError }: LoginPanelProps) {
     }
   }
 
+  async function handleCreateOrgSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!onCreateOrg || !newOrgName.trim()) return;
+    setOrgBusy(true);
+    try {
+      await onCreateOrg(newOrgName.trim());
+      setNewOrgName('');
+      setCreatingOrg(false);
+    } finally {
+      setOrgBusy(false);
+    }
+  }
+
   if (session) {
     return (
       <>
-      <div className="connection-bar" aria-label="Sessão">
-        <div className="connection-field">
-          <span className="label">Conectado como</span>
-          <span>{session.user.email}</span>
+        <div className="connection-bar" aria-label="Sessão">
+          <div className="connection-field">
+            <span className="label">Conectado como</span>
+            <span>{session.user.email}</span>
+          </div>
+
+          {orgs.length > 0 && onSelectOrg && (
+            <div className="connection-field">
+              <label htmlFor="session-org-select">Organização</label>
+              <select
+                id="session-org-select"
+                className="select"
+                value={selectedOrgId}
+                disabled={orgLoading}
+                onChange={(e) => onSelectOrg(e.target.value)}
+              >
+                {orgs.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.name} ({org.slug})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="connection-actions" style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+            {onCreateOrg && !creatingOrg && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setCreatingOrg(true)}
+                disabled={orgLoading}
+              >
+                + Nova org
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => void supabase?.auth.signOut()}>
+              Sair
+            </button>
+          </div>
         </div>
-        <div className="connection-actions">
-          <button type="button" className="btn" onClick={() => void supabase?.auth.signOut()}>
-            Sair
-          </button>
-        </div>
-      </div>
+
+        {creatingOrg && onCreateOrg && (
+          <form
+            className="connection-bar"
+            onSubmit={handleCreateOrgSubmit}
+            aria-label="Criar organização"
+          >
+            <div className="connection-field">
+              <label htmlFor="new-org-name">Nome da nova organização</label>
+              <input
+                id="new-org-name"
+                className="input"
+                type="text"
+                value={newOrgName}
+                onChange={(e) => setNewOrgName(e.target.value)}
+                placeholder="Ex.: Minha Equipe"
+                required
+              />
+            </div>
+            <div className="connection-actions" style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+              <button type="submit" className="btn btn-primary" disabled={orgBusy || !newOrgName.trim()}>
+                {orgBusy ? 'Criando…' : 'Criar'}
+              </button>
+              <button type="button" className="btn" onClick={() => setCreatingOrg(false)}>
+                Cancelar
+              </button>
+            </div>
+          </form>
+        )}
+
         {orgError && (
-          <p role="alert" className="login-message">
-            Erro ao carregar a organização: {orgError}
-          </p>
+          <div
+            role="alert"
+            className="alert-error"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              marginBottom: 12,
+            }}
+          >
+            <span>Erro ao carregar a organização: {orgError}</span>
+            {onRetryOrgs && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onRetryOrgs}
+                disabled={orgLoading}
+              >
+                {orgLoading ? 'Tentando…' : 'Tentar novamente'}
+              </button>
+            )}
+          </div>
         )}
       </>
     );
