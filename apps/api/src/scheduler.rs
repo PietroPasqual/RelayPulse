@@ -353,6 +353,7 @@ pub async fn run_scheduler<R, F>(
     let sem = Arc::new(Semaphore::new(config.concurrency.max(1)));
     let mut interval = tokio::time::interval(config.tick);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut in_flight = tokio::task::JoinSet::new();
     tokio::pin!(shutdown);
 
     loop {
@@ -360,15 +361,34 @@ pub async fn run_scheduler<R, F>(
             _ = &mut shutdown => {
                 break;
             }
+            Some(_) = in_flight.join_next(), if !in_flight.is_empty() => {}
             _ = interval.tick() => {
-                let _handles = tick(
+                while in_flight.try_join_next().is_some() {}
+                let handles = tick(
                     pool.clone(),
                     cipher.clone(),
                     resolver.clone(),
                     policy,
                     sem.clone(),
                 ).await;
+                for handle in handles {
+                    in_flight.spawn(async move {
+                        let _ = handle.await;
+                    });
+                }
             }
+        }
+    }
+
+    if !in_flight.is_empty() {
+        let count = in_flight.len();
+        tracing::info!(in_flight = count, "draining in-flight scheduler checks");
+        let drain = async {
+            while in_flight.join_next().await.is_some() {}
+        };
+        if tokio::time::timeout(Duration::from_secs(15), drain).await.is_err() {
+            tracing::warn!(remaining = in_flight.len(), "timed out draining scheduler checks");
+            in_flight.abort_all();
         }
     }
 }

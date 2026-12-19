@@ -49,7 +49,7 @@ async fn main() {
         std::process::exit(1);
     });
     let db = PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(cfg.db_max_connections)
         .connect(&cfg.database_url)
         .await
         .expect("failed to connect to database");

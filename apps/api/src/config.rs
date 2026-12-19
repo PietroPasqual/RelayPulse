@@ -17,10 +17,13 @@ const DEFAULT_CHECK_CONCURRENCY: usize = 50;
 const DEFAULT_WEBHOOK_TICK_SECS: u64 = 5;
 const DEFAULT_WEBHOOK_CONCURRENCY: usize = 20;
 const DEFAULT_ROLLUP_INTERVAL_SECS: u64 = 3600;
+const DEFAULT_DB_MAX_CONNECTIONS: u32 = 15;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
+    /// Maximum Postgres pool connections (`DB_MAX_CONNECTIONS`, default 15).
+    pub db_max_connections: u32,
     pub jwt_jwks_url: String,
     pub jwt_audience: String,
     pub bind_addr: SocketAddr,
@@ -49,7 +52,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` (or `PORT`) and optional `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_TICK_SECS`, `CHECK_CONCURRENCY`, `ROLLUP_INTERVAL_SECS`, `CORS_ORIGIN`, `AUTO_MIGRATE`.
+    /// Reads `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_AUDIENCE`, `MONITOR_HEADERS_KEY`, `BIND_ADDR` (or `PORT`) and optional `DB_MAX_CONNECTIONS`, `JWKS_REFRESH_SECS`, `ALLOW_PRIVATE_TARGETS`, `SCHEDULER_ENABLED`, `SCHEDULER_TICK_SECS`, `CHECK_CONCURRENCY`, `ROLLUP_INTERVAL_SECS`, `CORS_ORIGIN`, `AUTO_MIGRATE`.
     pub fn from_env() -> Result<Self, String> {
         fn var(name: &str) -> Result<String, String> {
             std::env::var(name).map_err(|_| format!("missing env var {name}"))
@@ -62,6 +65,14 @@ impl Config {
                 Ok(p) if !p.trim().is_empty() => format!("0.0.0.0:{}", p.trim()),
                 _ => "0.0.0.0:8080".to_string(),
             });
+        let db_max_connections = match std::env::var("DB_MAX_CONNECTIONS") {
+            Ok(v) => v
+                .trim()
+                .parse::<u32>()
+                .map_err(|e| format!("invalid DB_MAX_CONNECTIONS {v:?}: {e}"))?
+                .max(1),
+            Err(_) => DEFAULT_DB_MAX_CONNECTIONS,
+        };
         let refresh = match std::env::var("JWKS_REFRESH_SECS") {
             Ok(v) => v
                 .trim()
@@ -131,6 +142,7 @@ impl Config {
         Ok(Self {
             jwks_refresh: Duration::from_secs(refresh.max(MIN_JWKS_REFRESH_SECS)),
             database_url: var("DATABASE_URL")?,
+            db_max_connections,
             jwt_jwks_url: var("JWT_JWKS_URL")?,
             jwt_audience: var("JWT_AUDIENCE")?,
             bind_addr: bind

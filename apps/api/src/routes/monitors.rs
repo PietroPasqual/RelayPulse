@@ -163,10 +163,28 @@ async fn create_monitor(
         (Some(encrypted), names)
     };
 
+    let max_monitors: i64 = std::env::var("MAX_MONITORS_PER_ORG")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(20);
+
     let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
-    lock_org(&mut tx, ctx.org_id, "FOR SHARE").await?;
+    lock_org(&mut tx, ctx.org_id, "FOR UPDATE").await?;
+    let existing_monitors: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM monitors WHERE organization_id = $1",
+    )
+    .bind(ctx.org_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal("count monitors", e))?;
+    if existing_monitors >= max_monitors {
+        return Err(ApiError::UnprocessableEntity(format!(
+            "monitor quota exceeded (max {max_monitors} per organization)"
+        )));
+    }
 
     let row = sqlx::query(&format!(
         "INSERT INTO monitors ( \
