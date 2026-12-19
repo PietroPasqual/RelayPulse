@@ -153,10 +153,28 @@ async fn create_webhook(
         ApiError::Internal
     })?;
 
+    let max_webhooks: i64 = std::env::var("MAX_WEBHOOKS_PER_ORG")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(10);
+
     let mut tx = with_org(&state.db, Some(ctx.org_id), Some(ctx.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
-    lock_org(&mut tx, ctx.org_id, "FOR SHARE").await?;
+    lock_org(&mut tx, ctx.org_id, "FOR UPDATE").await?;
+    let existing_webhooks: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM webhook_endpoints WHERE organization_id = $1",
+    )
+    .bind(ctx.org_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal("count webhooks", e))?;
+    if existing_webhooks >= max_webhooks {
+        return Err(ApiError::UnprocessableEntity(format!(
+            "webhook quota exceeded (max {max_webhooks} per organization)"
+        )));
+    }
 
     let row = sqlx::query(&format!(
         "INSERT INTO webhook_endpoints ( \

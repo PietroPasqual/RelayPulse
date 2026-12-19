@@ -118,6 +118,10 @@ async fn add_member(
         .await
         .map_err(|e| internal("begin", e))?;
     lock_org(&mut tx, ctx.org_id, "FOR SHARE").await?;
+    if new_role == Role::Owner {
+        let owners = lock_owners(&mut tx, ctx.org_id).await?;
+        ensure_actor_still_owner(actor_is_owner, &owners, ctx.user_id)?;
+    }
     let inserted = sqlx::query(
         "INSERT INTO organization_members (organization_id, user_id, role, invited_by) \
          VALUES ($1, $2, $3, $4) ON CONFLICT (organization_id, user_id) DO NOTHING",
@@ -137,7 +141,7 @@ async fn add_member(
         AuditEntry {
             organization_id: ctx.org_id,
             actor_id: Some(ctx.user_id),
-            actor_type: "user",
+            actor_type: ctx.actor_type.as_str(),
             action: "MEMBER_ADD",
             resource_type: "organization_member",
             resource_id: body.user_id.to_string(),
@@ -291,7 +295,7 @@ async fn change_role(
         AuditEntry {
             organization_id: ctx.org_id,
             actor_id: Some(ctx.user_id),
-            actor_type: "user",
+            actor_type: ctx.actor_type.as_str(),
             action: "ROLE_CHANGE",
             resource_type: "organization_member",
             resource_id: target_id.to_string(),
@@ -349,7 +353,7 @@ async fn remove_member(
         AuditEntry {
             organization_id: ctx.org_id,
             actor_id: Some(ctx.user_id),
-            actor_type: "user",
+            actor_type: ctx.actor_type.as_str(),
             action: "MEMBER_REMOVE",
             resource_type: "organization_member",
             resource_id: target_id.to_string(),

@@ -4,7 +4,7 @@ export type MonitorStatus = 'active' | 'degraded' | 'down' | 'paused';
 export type IncidentStatus = 'open' | 'acknowledged' | 'resolved';
 export type IncidentSeverity = 'minor' | 'major' | 'critical';
 export type WebhookStatus = 'active' | 'paused' | 'auto_disabled';
-export type DeliveryStatus = 'pending' | 'delivering' | 'delivered' | 'retrying' | 'dead_letter';
+export type DeliveryStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
 export type MetricsWindow = '24h' | '7d' | '30d' | '90d';
 export type ChaosMode = 'healthy' | 'flaky' | 'slow' | 'down';
 
@@ -282,7 +282,7 @@ export interface PublicIncident {
 
 export interface PublicStatusView {
   organization: PublicOrganization;
-  overall_status: 'operational' | 'degraded' | 'major_outage' | string;
+  overall_status: 'operational' | 'partial_degradation' | 'degraded' | 'major_outage' | string;
   monitors: PublicMonitor[];
   incidents: PublicIncident[];
 }
@@ -300,4 +300,54 @@ export interface OrgSummary {
   status_page_enabled: boolean;
   created_at: string;
   role?: string;
+}
+
+export interface PatchOrgInput {
+  name?: string;
+  status_page_enabled?: boolean;
+}
+
+export type Role = 'owner' | 'admin' | 'editor' | 'viewer';
+
+export interface OrgMemberView {
+  user_id: string;
+  role: Role | string;
+  invited_by: string | null;
+}
+
+export interface ApiKeyView {
+  id: string;
+  organization_id: string;
+  environment: Env | string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  created_by: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface CreateApiKeyInput {
+  name: string;
+  environment: Env;
+  scopes?: string[];
+}
+
+export interface CreateApiKeyResponse extends ApiKeyView {
+  key: string;
+}
+
+export interface AuditLogView {
+  id: number;
+  organization_id: string;
+  actor_id: string | null;
+  actor_type: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  ip_address: string | null;
+  before_state: unknown;
+  after_state: unknown;
+  created_at: string;
 }

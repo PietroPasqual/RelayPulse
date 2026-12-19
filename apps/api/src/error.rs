@@ -25,6 +25,10 @@ pub enum ApiError {
     /// the request did nothing and may be retried.
     #[error("temporarily unavailable, retry shortly")]
     ServiceUnavailable,
+    #[error("{0}")]
+    UnprocessableEntity(String),
+    #[error("{0}")]
+    TooManyRequests(String),
 }
 
 /// Maps transient lock-contention SQLSTATEs (40P01 deadlock_detected, 40001
@@ -45,6 +49,8 @@ impl ApiError {
             ApiError::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            ApiError::UnprocessableEntity(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            ApiError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
         }
     }
 
@@ -58,6 +64,8 @@ impl ApiError {
             ApiError::MethodNotAllowed => "method-not-allowed",
             ApiError::Internal => "internal",
             ApiError::ServiceUnavailable => "service-unavailable",
+            ApiError::UnprocessableEntity(_) => "unprocessable-entity",
+            ApiError::TooManyRequests(_) => "too-many-requests",
         }
     }
 }

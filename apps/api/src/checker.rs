@@ -117,6 +117,23 @@ pub async fn run_check<R: Resolver>(
         if let Some(host) = t.url.host_str() {
             match crate::tls_check::inspect_tls_cert(addr, host, t.timeout).await {
                 Ok(info) => (Some(info.tls_ms), Some(info.days_remaining)),
+                Err(crate::tls_check::TlsCheckError::Timeout) => {
+                    return CheckResult {
+                        outcome: Outcome::Fail,
+                        http_status: None,
+                        latency_ms: Some(
+                            dns_ms
+                                .unwrap_or(0)
+                                .saturating_add(ms_u32(t.timeout)),
+                        ),
+                        dns_ms,
+                        tls_ms: None,
+                        ttfb_ms: None,
+                        cert_days_remaining: None,
+                        error_code: Some("timeout"),
+                        error_message: Some("TLS handshake timed out".to_string()),
+                    };
+                }
                 Err(_) => (None, None),
             }
         } else {
@@ -164,6 +181,7 @@ pub async fn run_check<R: Resolver>(
     }
 
     let mut client_builder = reqwest::Client::builder()
+        .use_preconfigured_tls((*crate::tls_check::shared_tls_config()).clone())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(t.timeout);
 
@@ -192,6 +210,11 @@ pub async fn run_check<R: Resolver>(
     if let Some(body) = &t.body {
         req = req.body(body.clone());
     }
+
+    let http_start = Instant::now();
+    let measure_latency = |dns_ms: Option<u32>, start: Instant| -> u32 {
+        dns_ms.unwrap_or(0).saturating_add(ms_u32(start.elapsed()))
+    };
 
     let io_future = async {
         let req_start = Instant::now();
@@ -238,7 +261,7 @@ pub async fn run_check<R: Resolver>(
             return CheckResult {
                 outcome: Outcome::Fail,
                 http_status: status,
-                latency_ms: Some(ms_u32(total_start.elapsed())),
+                latency_ms: Some(measure_latency(dns_ms, http_start)),
                 dns_ms,
                 tls_ms,
                 ttfb_ms,
@@ -251,7 +274,7 @@ pub async fn run_check<R: Resolver>(
             return CheckResult {
                 outcome: Outcome::Fail,
                 http_status: None,
-                latency_ms: Some(ms_u32(total_start.elapsed())),
+                latency_ms: Some(measure_latency(dns_ms, http_start)),
                 dns_ms,
                 tls_ms,
                 ttfb_ms: None,
@@ -266,7 +289,7 @@ pub async fn run_check<R: Resolver>(
         return CheckResult {
             outcome: Outcome::Fail,
             http_status: Some(status),
-            latency_ms: Some(ms_u32(total_start.elapsed())),
+            latency_ms: Some(measure_latency(dns_ms, http_start)),
             dns_ms,
             tls_ms,
             ttfb_ms: Some(ttfb_ms),
@@ -282,7 +305,7 @@ pub async fn run_check<R: Resolver>(
             return CheckResult {
                 outcome: Outcome::Fail,
                 http_status: Some(status),
-                latency_ms: Some(ms_u32(total_start.elapsed())),
+                latency_ms: Some(measure_latency(dns_ms, http_start)),
                 dns_ms,
                 tls_ms,
                 ttfb_ms: Some(ttfb_ms),
@@ -301,7 +324,7 @@ pub async fn run_check<R: Resolver>(
                     return CheckResult {
                         outcome: Outcome::Fail,
                         http_status: Some(status),
-                        latency_ms: Some(ms_u32(total_start.elapsed())),
+                        latency_ms: Some(measure_latency(dns_ms, http_start)),
                         dns_ms,
                         tls_ms,
                         ttfb_ms: Some(ttfb_ms),
@@ -316,7 +339,7 @@ pub async fn run_check<R: Resolver>(
                 return CheckResult {
                     outcome: Outcome::Fail,
                     http_status: Some(status),
-                    latency_ms: Some(ms_u32(total_start.elapsed())),
+                    latency_ms: Some(measure_latency(dns_ms, http_start)),
                     dns_ms,
                     tls_ms,
                     ttfb_ms: Some(ttfb_ms),
@@ -338,7 +361,7 @@ pub async fn run_check<R: Resolver>(
                     return CheckResult {
                         outcome: Outcome::Fail,
                         http_status: Some(status),
-                        latency_ms: Some(ms_u32(total_start.elapsed())),
+                        latency_ms: Some(measure_latency(dns_ms, http_start)),
                         dns_ms,
                         tls_ms,
                         ttfb_ms: Some(ttfb_ms),
@@ -353,7 +376,7 @@ pub async fn run_check<R: Resolver>(
         }
     }
 
-    let latency_ms = ms_u32(total_start.elapsed());
+    let latency_ms = measure_latency(dns_ms, http_start);
     let outcome = if latency_ms > t.degraded_ms {
         Outcome::Degraded
     } else {

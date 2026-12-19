@@ -65,6 +65,12 @@ async fn create_org(
         ));
     }
 
+    let max_orgs: i64 = std::env::var("MAX_ORGS_PER_USER")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(3);
+
     // The id is generated here so the transaction's RLS context can name the new
     // org before it exists (RETURNING on insert would fail the SELECT policy,
     // since no membership row exists yet).
@@ -72,6 +78,18 @@ async fn create_org(
     let mut tx = with_org(&state.db, Some(org_id), Some(user.user_id))
         .await
         .map_err(|e| internal("begin", e))?;
+    let existing_orgs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM organization_members WHERE user_id = $1",
+    )
+    .bind(user.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal("count user organizations", e))?;
+    if existing_orgs >= max_orgs {
+        return Err(ApiError::UnprocessableEntity(format!(
+            "organization quota exceeded (max {max_orgs} per user)"
+        )));
+    }
     sqlx::query("INSERT INTO organizations (id, name, slug) VALUES ($1, $2, $3)")
         .bind(org_id)
         .bind(name)

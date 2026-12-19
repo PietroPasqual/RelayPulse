@@ -1,15 +1,27 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Activity,
   AlertTriangle,
   FlaskConical,
   Globe,
+  KeyRound,
   Plug,
   Radio,
+  ScrollText,
+  Settings2,
+  Users,
   Webhook,
 } from 'lucide-react';
 
-export type NavTab = 'monitors' | 'incidents' | 'webhooks' | 'chaos' | 'status';
+export type NavTab =
+  | 'monitors'
+  | 'incidents'
+  | 'webhooks'
+  | 'api-keys'
+  | 'audit-logs'
+  | 'org-settings'
+  | 'chaos'
+  | 'status';
 
 export interface ConnectionSettings {
   baseUrl: string;
@@ -23,6 +35,7 @@ interface LayoutProps {
   onSelectTab: (tab: NavTab) => void;
   settings: ConnectionSettings;
   onUpdateSettings: (next: ConnectionSettings) => void;
+  hasAuthProvider?: boolean;
   children: ReactNode;
 }
 
@@ -30,6 +43,9 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Activity }> = [
   { id: 'monitors', label: 'Monitors', icon: Activity },
   { id: 'incidents', label: 'Incidents', icon: AlertTriangle },
   { id: 'webhooks', label: 'Webhooks & Inspector', icon: Webhook },
+  { id: 'api-keys', label: 'API Keys', icon: KeyRound },
+  { id: 'audit-logs', label: 'Audit Logs', icon: ScrollText },
+  { id: 'org-settings', label: 'Organization', icon: Users },
   { id: 'chaos', label: 'Chaos Demo', icon: FlaskConical },
   { id: 'status', label: 'Status Page', icon: Globe },
 ];
@@ -39,10 +55,13 @@ export function Layout({
   onSelectTab,
   settings,
   onUpdateSettings,
+  hasAuthProvider = false,
   children,
 }: LayoutProps) {
+  const [showAdvanced, setShowAdvanced] = useState(!hasAuthProvider);
   const isDemo = Boolean(settings.demoMode);
   const isConnected = isDemo || Boolean(settings.orgId.trim() && settings.token.trim());
+  const showConnectionBar = !hasAuthProvider || showAdvanced;
 
   return (
     <div className="app-shell">
@@ -93,62 +112,84 @@ export function Layout({
       </aside>
 
       <div className="main-area">
-        <header className="connection-bar" aria-label="API connection settings">
-          <div className="connection-field">
-            <label htmlFor="conn-base-url">API Base URL</label>
-            <input
-              id="conn-base-url"
-              className="input"
-              type="url"
-              placeholder="http://localhost:8080"
-              disabled={isDemo}
-              value={settings.baseUrl}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, baseUrl: e.target.value })
-              }
-            />
-          </div>
-
-          <div className="connection-field">
-            <label htmlFor="conn-org-id">Org ID</label>
-            <input
-              id="conn-org-id"
-              className="input"
-              type="text"
-              placeholder="00000000-0000-0000-0000-000000000000"
-              disabled={isDemo}
-              value={settings.orgId}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, orgId: e.target.value })
-              }
-            />
-          </div>
-
-          <div className="connection-field">
-            <label htmlFor="conn-token">Bearer Token</label>
-            <input
-              id="conn-token"
-              className="input"
-              type="password"
-              placeholder="dev-token-..."
-              disabled={isDemo}
-              value={settings.token}
-              onChange={(e) =>
-                onUpdateSettings({ ...settings, token: e.target.value })
-              }
-            />
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+        {hasAuthProvider && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              padding: '8px 24px 0',
+            }}
+          >
             <button
               type="button"
-              className={`btn ${isDemo ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => onUpdateSettings({ ...settings, demoMode: !isDemo })}
+              className="btn btn-sm"
+              onClick={() => setShowAdvanced((prev) => !prev)}
+              aria-expanded={showAdvanced}
             >
-              {isDemo ? 'Demo Mode: ON' : 'Demo Mode: OFF'}
+              <Settings2 size={13} aria-hidden="true" />
+              {showAdvanced ? 'Ocultar configuração avançada / Demo' : 'Configuração avançada / Demo'}
             </button>
           </div>
-        </header>
+        )}
+
+        {showConnectionBar && (
+          <header className="connection-bar" aria-label="API connection settings">
+            <div className="connection-field">
+              <label htmlFor="conn-base-url">API Base URL</label>
+              <input
+                id="conn-base-url"
+                className="input"
+                type="url"
+                placeholder="http://localhost:8080"
+                disabled={isDemo}
+                value={settings.baseUrl}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, baseUrl: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="connection-field">
+              <label htmlFor="conn-org-id">Org ID</label>
+              <input
+                id="conn-org-id"
+                className="input"
+                type="text"
+                placeholder="00000000-0000-0000-0000-000000000000"
+                disabled={isDemo}
+                value={settings.orgId}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, orgId: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="connection-field">
+              <label htmlFor="conn-token">Bearer Token</label>
+              <input
+                id="conn-token"
+                className="input"
+                type="password"
+                placeholder="dev-token-..."
+                disabled={isDemo}
+                value={settings.token}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, token: e.target.value })
+                }
+              />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+              <button
+                type="button"
+                className={`btn ${isDemo ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => onUpdateSettings({ ...settings, demoMode: !isDemo })}
+              >
+                {isDemo ? 'Demo Mode: ON' : 'Demo Mode: OFF'}
+              </button>
+            </div>
+          </header>
+        )}
 
         <main className="content-container">{children}</main>
       </div>

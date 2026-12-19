@@ -76,10 +76,55 @@ struct PublicStatusResponse {
     incidents: Vec<PublicIncident>,
 }
 
+fn sanitize_public_root_cause(raw: Option<String>) -> Option<String> {
+    let text = raw?.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    if text.starts_with("HTTP ") || lower.contains("unexpected http status") {
+        let code_word = text
+            .split_whitespace()
+            .find(|tok| tok.len() == 3 && tok.bytes().all(|b| b.is_ascii_digit()));
+        return match code_word {
+            Some(c) => Some(format!("HTTP {c}")),
+            None if lower.contains("5") => Some("HTTP 5xx".to_string()),
+            None if lower.contains("4") => Some("HTTP 4xx".to_string()),
+            None => Some("HTTP error".to_string()),
+        };
+    }
+    if lower.contains("timeout") || lower.contains("timed out") {
+        return Some("Upstream timeout".to_string());
+    }
+    if lower.contains("tls") || lower.contains("ssl") || lower.contains("certificate") || lower.contains("handshake") {
+        return Some("TLS handshake error".to_string());
+    }
+    if lower.contains("dns") || lower.contains("resolve") || lower.contains("lookup") {
+        return Some("DNS resolution error".to_string());
+    }
+    if lower.contains("assertion") || lower.contains("json pointer") || lower.contains("substring") || lower.contains("not valid json") {
+        return Some("Assertion failed".to_string());
+    }
+    if lower.contains("ssrf") || lower.contains("blocked") {
+        return Some("Target blocked".to_string());
+    }
+    if lower.contains("connect") || lower.contains("refused") || lower.contains("reset") || lower.contains("network") || lower.contains("http://") || lower.contains("https://") {
+        return Some("Connection failed".to_string());
+    }
+    Some("Service check failed".to_string())
+}
+
+const PUBLIC_MAX_CONCURRENT: usize = 30;
+static PUBLIC_SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+
 async fn get_public_status(
     State(state): State<AppState>,
     Path(org_slug): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let sem = PUBLIC_SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(PUBLIC_MAX_CONCURRENT));
+    let _permit = sem
+        .try_acquire()
+        .map_err(|_| ApiError::TooManyRequests("public status endpoint busy, retry shortly".to_string()))?;
     let mut tx = with_public(&state.db)
         .await
         .map_err(|e| internal("begin public", e))?;
@@ -229,7 +274,7 @@ async fn get_public_status(
                 acknowledged_at: r.get("acknowledged_at"),
                 resolved_at: r.get("resolved_at"),
                 mttr_seconds: r.get("mttr_seconds"),
-                root_cause: r.get("root_cause"),
+                root_cause: sanitize_public_root_cause(r.get("root_cause")),
                 updates: updates_by_incident.remove(&id).unwrap_or_default(),
             }
         })
@@ -253,4 +298,45 @@ async fn get_public_status(
             incidents,
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_public_root_cause;
+
+    #[test]
+    fn sanitizes_internal_urls_and_errors() {
+        assert_eq!(sanitize_public_root_cause(None), None);
+        assert_eq!(sanitize_public_root_cause(Some("  ".into())), None);
+        assert_eq!(
+            sanitize_public_root_cause(Some("HTTP 503 Service Unavailable".into())),
+            Some("HTTP 503".into())
+        );
+        assert_eq!(
+            sanitize_public_root_cause(Some("unexpected HTTP status 502".into())),
+            Some("HTTP 502".into())
+        );
+        assert_eq!(
+            sanitize_public_root_cause(Some(
+                "error sending request for url (https://secret.internal:8443/health): operation timed out".into()
+            )),
+            Some("Upstream timeout".into())
+        );
+        assert_eq!(
+            sanitize_public_root_cause(Some(
+                "error sending request for url (https://secret.internal/api): invalid peer certificate".into()
+            )),
+            Some("TLS handshake error".into())
+        );
+        assert_eq!(
+            sanitize_public_root_cause(Some(
+                "error sending request for url (https://secret.internal/api): tcp connect error: connection refused".into()
+            )),
+            Some("Connection failed".into())
+        );
+        assert_eq!(
+            sanitize_public_root_cause(Some("JSON pointer '/status' not found".into())),
+            Some("Assertion failed".into())
+        );
+    }
 }

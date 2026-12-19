@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
 import { ApiClient, ApiRequestError } from './api/client';
 import { DemoApiClient } from './api/demoClient';
+import type { OrgSummary } from './api/types';
 import { supabase } from './auth/supabase';
 import { LoginPanel } from './components/LoginPanel';
 import { Layout, type ConnectionSettings, type NavTab } from './components/Layout';
+import { ApiKeysPage } from './pages/ApiKeysPage';
+import { AuditLogsPage } from './pages/AuditLogsPage';
 import { ChaosPage } from './pages/ChaosPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { MonitorsPage } from './pages/MonitorsPage';
+import { OrgSettingsPage } from './pages/OrgSettingsPage';
 import { PublicStatusPage } from './pages/PublicStatusPage';
 import { WebhooksPage } from './pages/WebhooksPage';
 
@@ -38,9 +42,13 @@ function loadSettings(): ConnectionSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<ConnectionSettings>;
-    const baseUrl =
+    const envBaseUrl = import.meta.env.VITE_API_BASE_URL;
+    let baseUrl =
       typeof parsed.baseUrl === 'string' ? parsed.baseUrl : DEFAULT_SETTINGS.baseUrl;
-    const token = typeof parsed.token === 'string' ? parsed.token : '';
+    if (envBaseUrl && isLocalhostUrl(baseUrl)) {
+      baseUrl = DEFAULT_SETTINGS.baseUrl;
+    }
+    const token = !supabase && typeof parsed.token === 'string' ? parsed.token : '';
     const orgId = typeof parsed.orgId === 'string' ? parsed.orgId : '';
     let demoMode =
       typeof parsed.demoMode === 'boolean' ? parsed.demoMode : DEFAULT_SETTINGS.demoMode;
@@ -94,7 +102,8 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      const toPersist: ConnectionSettings = supabase ? { ...settings, token: '' } : settings;
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersist));
     } catch {
       // Ignore storage quota / private mode errors
     }
@@ -114,43 +123,128 @@ export default function App() {
 
   // Supabase session -> bearer token. Supabase refreshes the JWT itself, so every
   // refresh lands here and keeps the API token current.
-  const onSessionChange = useCallback((session: Session | null) => {
-    setSettings((prev) => {
-      if (!session) return prev.token ? { ...prev, token: '' } : prev;
-      if (prev.token === session.access_token && !prev.demoMode) return prev;
-      return { ...prev, token: session.access_token, demoMode: false };
-    });
-  }, []);
-
-  // With a token but no organization selected yet, pick the user's first org,
-  // or create a personal one on first login.
-  const bootstrapOrgRef = useMemo(() => ({ running: false }), []);
+  const lastUserIdRef = useRef<string | null>(null);
+  const bootstrapOrgRef = useRef(false);
+  const lastOrgFetchKeyRef = useRef<string | null>(null);
+  const [orgs, setOrgs] = useState<OrgSummary[]>([]);
+  const [orgLoading, setOrgLoading] = useState(false);
+  const [orgRetryNonce, setOrgRetryNonce] = useState(0);
   const [orgError, setOrgError] = useState<string | null>(null);
+  const onSessionChange = useCallback(
+    (session: Session | null) => {
+      if (!session) {
+        lastUserIdRef.current = null;
+        lastOrgFetchKeyRef.current = null;
+        setOrgs([]);
+        setOrgError(null);
+        queryClient.clear();
+        setSettings((prev) => {
+          const nextOrgId = supabase ? '' : prev.orgId;
+          if (!prev.token && prev.orgId === nextOrgId) return prev;
+          return { ...prev, token: '', orgId: nextOrgId };
+        });
+        return;
+      }
+
+      const switchedUser =
+        lastUserIdRef.current !== null && lastUserIdRef.current !== session.user.id;
+      lastUserIdRef.current = session.user.id;
+
+      if (switchedUser) {
+        lastOrgFetchKeyRef.current = null;
+        setOrgs([]);
+        setOrgError(null);
+        queryClient.clear();
+      }
+
+      setSettings((prev) => {
+        if (!switchedUser && prev.token === session.access_token && !prev.demoMode) return prev;
+        return {
+          ...prev,
+          token: session.access_token,
+          orgId: switchedUser ? '' : prev.orgId,
+          demoMode: false,
+        };
+      });
+    },
+    [queryClient],
+  );
+
+  // With a token, load the user's organizations. If none is selected yet, pick
+  // the first one or create a personal org on first login.
   useEffect(() => {
-    if (!supabase || !settings.token || settings.orgId || bootstrapOrgRef.running) return;
-    bootstrapOrgRef.running = true;
+    if (!supabase || !settings.token || bootstrapOrgRef.current) return;
+    const fetchKey = `${settings.baseUrl}|${settings.token}|${orgRetryNonce}`;
+    if (lastOrgFetchKeyRef.current === fetchKey) return;
+    lastOrgFetchKeyRef.current = fetchKey;
+    bootstrapOrgRef.current = true;
+    setOrgLoading(true);
     const api = new ApiClient({ baseUrl: settings.baseUrl, token: settings.token, orgId: '' });
     (async () => {
       try {
         const { items } = await api.listOrgs();
-        let orgId = items[0]?.id;
+        let nextOrgs = items;
+        let orgId = settings.orgId && items.some((o) => o.id === settings.orgId)
+          ? settings.orgId
+          : items[0]?.id;
         if (!orgId) {
           const email = (await supabase?.auth.getUser())?.data.user?.email ?? 'minha';
           const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
           const slug = `${base.slice(0, 24) || 'org'}-${Math.random().toString(36).slice(2, 8)}`;
-          orgId = (await api.createOrg('Minha organização', slug)).id;
+          const created = await api.createOrg('Minha organização', slug);
+          nextOrgs = [created];
+          orgId = created.id;
         }
-        setSettings((prev) => (prev.orgId ? prev : { ...prev, orgId }));
+        setOrgs(nextOrgs);
+        setSettings((prev) => (prev.orgId === orgId ? prev : { ...prev, orgId }));
         setOrgError(null);
       } catch (err) {
         console.error('Falha ao carregar organizações', err);
         const status = err instanceof ApiRequestError ? ` (HTTP ${err.status})` : '';
         setOrgError(`${err instanceof Error ? err.message : 'Erro desconhecido'}${status}`);
       } finally {
-        bootstrapOrgRef.running = false;
+        bootstrapOrgRef.current = false;
+        setOrgLoading(false);
       }
     })();
-  }, [settings.token, settings.orgId, settings.baseUrl, bootstrapOrgRef]);
+  }, [settings.token, settings.orgId, settings.baseUrl, orgRetryNonce]);
+
+  const handleRetryOrgs = useCallback(() => {
+    setOrgError(null);
+    setOrgRetryNonce((n) => n + 1);
+  }, []);
+
+  const handleSelectOrg = useCallback(
+    (nextOrgId: string) => {
+      if (!nextOrgId) return;
+      setSettings((prev) => {
+        if (prev.orgId === nextOrgId) return prev;
+        queryClient.clear();
+        return { ...prev, orgId: nextOrgId };
+      });
+    },
+    [queryClient],
+  );
+
+  const handleCreateOrg = useCallback(
+    async (name: string) => {
+      const api = new ApiClient({ baseUrl: settings.baseUrl, token: settings.token, orgId: '' });
+      const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      const slug = `${base.slice(0, 24) || 'org'}-${Math.random().toString(36).slice(2, 8)}`;
+      try {
+        const created = await api.createOrg(name, slug);
+        setOrgs((prev) => [...prev, created]);
+        setOrgError(null);
+        queryClient.clear();
+        setSettings((prev) => ({ ...prev, orgId: created.id }));
+      } catch (err) {
+        const status = err instanceof ApiRequestError ? ` (HTTP ${err.status})` : '';
+        setOrgError(`${err instanceof Error ? err.message : 'Erro ao criar organização'}${status}`);
+        throw err;
+      }
+    },
+    [queryClient, settings.baseUrl, settings.token],
+  );
 
   const demoClient = useMemo(() => new DemoApiClient(), []);
   const liveClient = useMemo(() => new ApiClient(settings), [settings]);
@@ -164,8 +258,18 @@ export default function App() {
         onSelectTab={setActiveTab}
         settings={settings}
         onUpdateSettings={setSettings}
+        hasAuthProvider={Boolean(supabase)}
       >
-        <LoginPanel onSessionChange={onSessionChange} orgError={orgError} />
+        <LoginPanel
+          onSessionChange={onSessionChange}
+          orgError={orgError}
+          orgs={orgs}
+          selectedOrgId={settings.orgId}
+          onSelectOrg={handleSelectOrg}
+          onCreateOrg={handleCreateOrg}
+          onRetryOrgs={handleRetryOrgs}
+          orgLoading={orgLoading}
+        />
 
         {activeTab === 'monitors' && (
           <MonitorsPage client={client} isConfigured={isConfigured} />
@@ -177,6 +281,25 @@ export default function App() {
 
         {activeTab === 'webhooks' && (
           <WebhooksPage client={client} isConfigured={isConfigured} />
+        )}
+
+        {activeTab === 'api-keys' && (
+          <ApiKeysPage client={client} isConfigured={isConfigured} />
+        )}
+
+        {activeTab === 'audit-logs' && (
+          <AuditLogsPage client={client} isConfigured={isConfigured} />
+        )}
+
+        {activeTab === 'org-settings' && (
+          <OrgSettingsPage
+            client={client}
+            isConfigured={isConfigured}
+            currentOrg={orgs.find((o) => o.id === settings.orgId) ?? null}
+            onOrgUpdated={(updated) =>
+              setOrgs((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)))
+            }
+          />
         )}
 
         {activeTab === 'chaos' && (

@@ -19,8 +19,10 @@ use crate::{webhook_crypto::verify_signature, ApiError, AppState};
 
 const HMAC_TOLERANCE_SECS: i64 = 300;
 const FLAKY_MAP_MAX_ENTRIES: usize = 10_000;
+const DEMO_MAX_CONCURRENT: usize = 10;
 
 static FLAKY_ATTEMPTS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+static DEMO_SEMAPHORE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/demo/receiver/{mode}", get(handle_demo).post(handle_demo))
@@ -64,6 +66,11 @@ async fn handle_demo(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    let sem = DEMO_SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(DEMO_MAX_CONCURRENT));
+    let _permit = sem
+        .try_acquire()
+        .map_err(|_| ApiError::TooManyRequests("demo receiver busy, retry shortly".to_string()))?;
+
     match mode.as_str() {
         "healthy" => {
             tokio::time::sleep(Duration::from_millis(80)).await;
