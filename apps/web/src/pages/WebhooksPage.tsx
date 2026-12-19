@@ -22,6 +22,8 @@ import type {
   WebhookEndpointView,
 } from '../api/types';
 import { ConfirmButton } from '../components/ConfirmButton';
+import { DetailDrawer } from '../components/DetailDrawer';
+import { useToast } from '../components/ToastProvider';
 
 interface WebhooksPageProps {
   client: ApiClient;
@@ -115,6 +117,16 @@ interface SecretRevealState {
 
 export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps) {
   const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+
+  async function handleCopyJson(label: string, value: unknown) {
+    try {
+      await navigator.clipboard?.writeText(formatJson(value));
+      pushToast(`${label} copied`, 'success');
+    } catch {
+      pushToast('Could not copy to clipboard', 'error');
+    }
+  }
 
   // Endpoint create/edit form state
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -788,191 +800,217 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                   )}
                 </div>
 
-                {/* Delivery Detail Inspector Panel */}
-                <div className="card" style={{ background: 'var(--bg-elevated)' }}>
-                  {!selectedDeliveryId && (
-                    <div className="empty-state">
-                      Select a delivery to inspect its event payload and attempt history.
-                    </div>
-                  )}
+              </div>
+            )}
+          </div>
 
-                  {selectedDeliveryId && deliveryDetailQuery.isLoading && (
-                    <div className="empty-state">Loading delivery details…</div>
-                  )}
+          <DetailDrawer
+            open={Boolean(selectedDeliveryId)}
+            title={deliveryDetail ? deliveryDetail.event_type : 'Delivery details'}
+            badge={
+              deliveryDetail && (
+                <span
+                  className={`badge ${deliveryStatusBadge(deliveryDetail.status)}${
+                    deliveryDetail.status === 'pending' ||
+                    deliveryDetail.status === 'processing' ||
+                    deliveryDetail.status === 'retrying'
+                      ? ' pulse'
+                      : ''
+                  }`}
+                >
+                  {deliveryDetail.status}
+                </span>
+              )
+            }
+            headerActions={
+              deliveryDetail ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => replayDeliveryMutation.mutate(deliveryDetail.id)}
+                  disabled={replayDeliveryMutation.isPending}
+                >
+                  <RotateCcw size={13} />
+                  {replayDeliveryMutation.isPending ? 'Replaying…' : 'Replay Delivery'}
+                </button>
+              ) : undefined
+            }
+            onClose={() => setSelectedDeliveryId(null)}
+          >
+            {deliveryDetailQuery.isLoading && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="skeleton" style={{ height: 60 }} />
+                <div className="skeleton" style={{ height: 120 }} />
+              </div>
+            )}
 
-                  {selectedDeliveryId && deliveryDetailQuery.isError && (
-                    <div className="alert-error">{formatError(deliveryDetailQuery.error)}</div>
-                  )}
+            {deliveryDetailQuery.isError && (
+              <div className="alert-error">{formatError(deliveryDetailQuery.error)}</div>
+            )}
 
-                  {deliveryDetail && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 10,
-                        }}
-                      >
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span className={`badge ${deliveryStatusBadge(deliveryDetail.status)}`}>
-                              {deliveryDetail.status}
-                            </span>
-                            {deliveryDetail.is_replay && (
-                              <span className="badge badge-sky">replay</span>
-                            )}
-                            <code className="mono" style={{ fontSize: 12 }}>
-                              {deliveryDetail.event_type}
-                            </code>
-                          </div>
+            {deliveryDetail && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    {deliveryDetail.is_replay && <span className="badge badge-sky">replay</span>}
+                    {deliveryDetail.last_http_status !== null && (
+                      <span className="badge badge-zinc">
+                        HTTP {deliveryDetail.last_http_status}
+                      </span>
+                    )}
+                    <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      {formatMs(deliveryDetail.last_latency_ms)}
+                    </span>
+                  </div>
+                  <div
+                    className="mono"
+                    style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6, wordBreak: 'break-all' }}
+                  >
+                    ID: {deliveryDetail.id}
+                    {deliveryDetail.replayed_from_id && (
+                      <> · Replayed from {deliveryDetail.replayed_from_id}</>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <p className="card-title" style={{ margin: 0 }}>
+                      Event Payload
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void handleCopyJson('Payload', deliveryDetail.event.payload)}
+                    >
+                      <Copy size={12} />
+                      Copy JSON
+                    </button>
+                  </div>
+                  <pre className="code-block">{formatJson(deliveryDetail.event.payload)}</pre>
+                </div>
+
+                <div>
+                  <p className="card-title" style={{ marginBottom: 8 }}>
+                    Attempts ({deliveryDetail.attempts.length})
+                  </p>
+                  {deliveryDetail.attempts.length === 0 ? (
+                    <div className="empty-state">No delivery attempts recorded yet.</div>
+                  ) : (
+                    <div className="timeline">
+                      {deliveryDetail.attempts.map((attempt) => (
+                        <div key={attempt.id} className="timeline-item">
                           <div
-                            className="mono"
-                            style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                              marginBottom: 8,
+                              flexWrap: 'wrap',
+                            }}
                           >
-                            ID: {deliveryDetail.id}
-                            {deliveryDetail.replayed_from_id && (
-                              <> · Replayed from {deliveryDetail.replayed_from_id}</>
-                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <strong className="mono">Attempt #{attempt.attempt_number}</strong>
+                              {attempt.response_status !== null && (
+                                <span
+                                  className={`badge ${
+                                    attempt.response_status >= 200 && attempt.response_status < 300
+                                      ? 'badge-emerald'
+                                      : 'badge-rose'
+                                  }`}
+                                >
+                                  HTTP {attempt.response_status}
+                                </span>
+                              )}
+                              <span className="mono" style={{ fontSize: 12 }}>
+                                {formatMs(attempt.latency_ms)}
+                              </span>
+                            </div>
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {formatTimestamp(attempt.attempted_at)}
+                            </span>
                           </div>
-                        </div>
 
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => replayDeliveryMutation.mutate(deliveryDetail.id)}
-                          disabled={replayDeliveryMutation.isPending}
-                        >
-                          <RotateCcw size={13} />
-                          {replayDeliveryMutation.isPending ? 'Replaying…' : 'Replay Delivery'}
-                        </button>
-                      </div>
+                          {attempt.error_reason && (
+                            <div
+                              className="alert-error"
+                              style={{ marginBottom: 8, padding: '8px 10px', fontSize: 12 }}
+                            >
+                              {attempt.error_reason}
+                            </div>
+                          )}
 
-                      <div>
-                        <p className="card-title" style={{ marginBottom: 6 }}>
-                          Event Payload
-                        </p>
-                        <pre className="code-block">{formatJson(deliveryDetail.event.payload)}</pre>
-                      </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            <div>
+                              <div
+                                className="mono"
+                                style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}
+                              >
+                                Request Headers
+                              </div>
+                              <pre className="code-block">{formatJson(attempt.request_headers)}</pre>
+                            </div>
 
-                      <div>
-                        <p className="card-title" style={{ marginBottom: 8 }}>
-                          Attempts ({deliveryDetail.attempts.length})
-                        </p>
-                        {deliveryDetail.attempts.length === 0 ? (
-                          <div className="empty-state">No delivery attempts recorded yet.</div>
-                        ) : (
-                          <div className="timeline">
-                            {deliveryDetail.attempts.map((attempt) => (
-                              <div key={attempt.id} className="timeline-item">
+                            {attempt.response_headers && (
+                              <div>
+                                <div
+                                  className="mono"
+                                  style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}
+                                >
+                                  Response Headers
+                                </div>
+                                <pre className="code-block">
+                                  {formatJson(attempt.response_headers)}
+                                </pre>
+                              </div>
+                            )}
+
+                            {attempt.response_body_preview !== null && (
+                              <div>
                                 <div
                                   style={{
                                     display: 'flex',
                                     justifyContent: 'space-between',
                                     alignItems: 'center',
-                                    gap: 8,
-                                    marginBottom: 8,
+                                    marginBottom: 4,
                                   }}
                                 >
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <strong className="mono">
-                                      Attempt #{attempt.attempt_number}
-                                    </strong>
-                                    {attempt.response_status !== null && (
-                                      <span
-                                        className={`badge ${
-                                          attempt.response_status >= 200 &&
-                                          attempt.response_status < 300
-                                            ? 'badge-emerald'
-                                            : 'badge-rose'
-                                        }`}
-                                      >
-                                        HTTP {attempt.response_status}
-                                      </span>
-                                    )}
-                                    <span className="mono" style={{ fontSize: 12 }}>
-                                      {formatMs(attempt.latency_ms)}
-                                    </span>
-                                  </div>
-                                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                    {formatTimestamp(attempt.attempted_at)}
-                                  </span>
-                                </div>
-
-                                {attempt.error_reason && (
-                                  <div
-                                    className="alert-error"
-                                    style={{ marginBottom: 8, padding: '8px 10px', fontSize: 12 }}
+                                  <span
+                                    className="mono"
+                                    style={{ fontSize: 11, color: 'var(--text-muted)' }}
                                   >
-                                    {attempt.error_reason}
-                                  </div>
-                                )}
-
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                  <div>
-                                    <div
-                                      className="mono"
-                                      style={{
-                                        fontSize: 11,
-                                        color: 'var(--text-muted)',
-                                        marginBottom: 4,
-                                      }}
-                                    >
-                                      Request Headers
-                                    </div>
-                                    <pre className="code-block">
-                                      {formatJson(attempt.request_headers)}
-                                    </pre>
-                                  </div>
-
-                                  {attempt.response_headers && (
-                                    <div>
-                                      <div
-                                        className="mono"
-                                        style={{
-                                          fontSize: 11,
-                                          color: 'var(--text-muted)',
-                                          marginBottom: 4,
-                                        }}
-                                      >
-                                        Response Headers
-                                      </div>
-                                      <pre className="code-block">
-                                        {formatJson(attempt.response_headers)}
-                                      </pre>
-                                    </div>
-                                  )}
-
-                                  {attempt.response_body_preview !== null && (
-                                    <div>
-                                      <div
-                                        className="mono"
-                                        style={{
-                                          fontSize: 11,
-                                          color: 'var(--text-muted)',
-                                          marginBottom: 4,
-                                        }}
-                                      >
-                                        Response Body Preview
-                                      </div>
-                                      <pre className="code-block">
-                                        {attempt.response_body_preview || '(empty)'}
-                                      </pre>
-                                    </div>
-                                  )}
+                                    Response Body Preview
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() =>
+                                      void handleCopyJson(
+                                        'Response body',
+                                        attempt.response_body_preview,
+                                      )
+                                    }
+                                    style={{ padding: '2px 7px', fontSize: 11 }}
+                                  >
+                                    <Copy size={11} />
+                                    Copy
+                                  </button>
                                 </div>
+                                <pre className="code-block">
+                                  {attempt.response_body_preview || '(empty)'}
+                                </pre>
                               </div>
-                            ))}
+                            )}
                           </div>
-                        )}
-                      </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
               </div>
             )}
-          </div>
+          </DetailDrawer>
         </div>
       )}
     </section>

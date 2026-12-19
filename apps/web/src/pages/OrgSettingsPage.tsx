@@ -1,14 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { ApiClient, ApiRequestError } from '../api/client';
 import type { OrgSummary, Role } from '../api/types';
 import { ConfirmButton } from '../components/ConfirmButton';
+import { useToast } from '../components/ToastProvider';
 
 interface OrgSettingsPageProps {
   client: ApiClient;
   isConfigured?: boolean;
   currentOrg?: OrgSummary | null;
+  currentUser?: { id: string; email?: string | null } | null;
   onOrgUpdated?: (org: OrgSummary) => void;
   onOpenStatusPage?: (slug: string) => void;
 }
@@ -27,10 +29,12 @@ export function OrgSettingsPage({
   client,
   isConfigured = true,
   currentOrg = null,
+  currentUser = null,
   onOrgUpdated,
   onOpenStatusPage,
 }: OrgSettingsPageProps) {
   const queryClient = useQueryClient();
+  const { pushToast } = useToast();
   const [orgName, setOrgName] = useState(currentOrg?.name ?? '');
   const [statusPageEnabled, setStatusPageEnabled] = useState(
     currentOrg?.status_page_enabled ?? true,
@@ -60,6 +64,7 @@ export function OrgSettingsPage({
     onSuccess: (updated) => {
       setActionError(null);
       setInfoMessage('Organization settings saved.');
+      pushToast('Organization settings saved', 'success');
       onOrgUpdated?.(updated);
     },
     onError: (err) => setActionError(formatError(err)),
@@ -70,6 +75,7 @@ export function OrgSettingsPage({
     onSuccess: () => {
       setActionError(null);
       setInfoMessage('Member added.');
+      pushToast('Member added', 'success');
       setNewUserId('');
       void queryClient.invalidateQueries({ queryKey: ['members'] });
     },
@@ -82,6 +88,7 @@ export function OrgSettingsPage({
     onSuccess: () => {
       setActionError(null);
       setInfoMessage('Member role updated.');
+      pushToast('Member role updated', 'success');
       void queryClient.invalidateQueries({ queryKey: ['members'] });
     },
     onError: (err) => setActionError(formatError(err)),
@@ -92,6 +99,7 @@ export function OrgSettingsPage({
     onSuccess: () => {
       setActionError(null);
       setInfoMessage('Member removed.');
+      pushToast('Member removed', 'success');
       void queryClient.invalidateQueries({ queryKey: ['members'] });
     },
     onError: (err) => setActionError(formatError(err)),
@@ -106,6 +114,16 @@ export function OrgSettingsPage({
     e.preventDefault();
     if (!newUserId.trim()) return;
     addMemberMutation.mutate();
+  }
+
+  async function handleCopyUserId() {
+    if (!currentUser?.id) return;
+    try {
+      await navigator.clipboard?.writeText(currentUser.id);
+      pushToast('User ID copied to clipboard', 'success');
+    } catch {
+      pushToast('Could not copy User ID', 'error');
+    }
   }
 
   const members = membersQuery.data?.items ?? [];
@@ -135,6 +153,24 @@ export function OrgSettingsPage({
           </a>
         )}
       </div>
+
+      {currentUser && (
+        <div className="card" style={{ marginBottom: 18 }}>
+          <p className="card-title">Your Account</p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div>
+              {currentUser.email && <div style={{ fontWeight: 500 }}>{currentUser.email}</div>}
+              <code className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                {currentUser.id}
+              </code>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => void handleCopyUserId()}>
+              <Copy size={13} />
+              Copy User ID
+            </button>
+          </div>
+        </div>
+      )}
 
       {!isConfigured && (
         <div className="empty-state">

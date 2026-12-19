@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Search, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Moon, Radio, Search, Sun, XCircle } from 'lucide-react';
 import { ApiClient, ApiRequestError } from '../api/client';
 import type { PublicRollupDay } from '../api/types';
 
@@ -8,9 +8,11 @@ interface PublicStatusPageProps {
   client: ApiClient;
   slug: string;
   onChangeSlug?: (slug: string) => void;
+  standalone?: boolean;
+  onSignInClick?: () => void;
+  theme?: 'dark' | 'light';
+  onToggleTheme?: () => void;
 }
-
-const TOTAL_DAYS = 90;
 
 function globalBannerConfig(overallStatus: string): {
   label: string;
@@ -127,9 +129,21 @@ function formatTimestamp(iso: string | null): string {
   return d.toLocaleString();
 }
 
-export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPageProps) {
+export function PublicStatusPage({
+  client,
+  slug,
+  onChangeSlug,
+  standalone = false,
+  onSignInClick,
+  theme = 'dark',
+  onToggleTheme,
+}: PublicStatusPageProps) {
   const [slugInput, setSlugInput] = useState(slug);
   const [activeSlug, setActiveSlug] = useState(slug);
+  const [daysWindow, setDaysWindow] = useState<30 | 90>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 640 ? 30 : 90,
+  );
+  const [selectedDayByMonitor, setSelectedDayByMonitor] = useState<Record<string, PublicRollupDay | null>>({});
 
   useEffect(() => {
     setSlugInput(slug);
@@ -153,42 +167,93 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
 
   const data = statusQuery.data;
   const banner = data ? globalBannerConfig(data.overall_status) : null;
+  const activeIncidents = data ? data.incidents.filter((i) => i.status !== 'resolved') : [];
+  const pastIncidents = data ? data.incidents.filter((i) => i.status === 'resolved') : [];
 
-  return (
+  const body = (
     <section aria-label="Status Page">
       <div className="page-header">
-        <div>
-          <h1 className="page-title">Status Page</h1>
-          <p className="page-subtitle">
-            Public 90-day uptime bars and incident updates for slug{' '}
-            <code className="mono">{activeSlug}</code>.
-          </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {standalone && (
+            <div className="brand-mark" aria-hidden="true">
+              <Radio size={17} />
+            </div>
+          )}
+          <div>
+            <h1 className="page-title">
+              {standalone && data ? data.organization.name : 'Status Page'}
+            </h1>
+            <p className="page-subtitle">
+              Public {daysWindow}-day uptime bars and incident updates for slug{' '}
+              <code className="mono">{activeSlug}</code>.
+            </p>
+          </div>
         </div>
 
-        <form
-          onSubmit={handleLoadSubmit}
-          style={{ display: 'flex', alignItems: 'center', gap: 8 }}
-        >
-          <label htmlFor="status-slug-input" className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            Slug
-          </label>
-          <input
-            id="status-slug-input"
-            className="input"
-            style={{ width: 180 }}
-            value={slugInput}
-            onChange={(e) => setSlugInput(e.target.value)}
-            placeholder="acme"
-          />
-          <button type="submit" className="btn">
-            <Search size={14} />
-            Load
-          </button>
-        </form>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="segmented" role="group" aria-label="Uptime window">
+            <button
+              type="button"
+              aria-pressed={daysWindow === 30}
+              onClick={() => setDaysWindow(30)}
+            >
+              30d
+            </button>
+            <button
+              type="button"
+              aria-pressed={daysWindow === 90}
+              onClick={() => setDaysWindow(90)}
+            >
+              90d
+            </button>
+          </div>
+
+          {!standalone && (
+            <form
+              onSubmit={handleLoadSubmit}
+              style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+            >
+              <label
+                htmlFor="status-slug-input"
+                className="mono"
+                style={{ fontSize: 11, color: 'var(--text-muted)' }}
+              >
+                Slug
+              </label>
+              <input
+                id="status-slug-input"
+                className="input"
+                style={{ width: 160 }}
+                value={slugInput}
+                onChange={(e) => setSlugInput(e.target.value)}
+                placeholder="acme"
+              />
+              <button type="submit" className="btn">
+                <Search size={14} />
+                Load
+              </button>
+            </form>
+          )}
+
+          {standalone && onToggleTheme && (
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+          )}
+        </div>
       </div>
 
       {statusQuery.isLoading && (
-        <div className="empty-state">Loading public status for {activeSlug}…</div>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="skeleton" style={{ height: 64 }} />
+          <div className="skeleton" style={{ height: 84 }} />
+          <div className="skeleton" style={{ height: 84 }} />
+        </div>
       )}
 
       {statusQuery.isError && (
@@ -215,20 +280,75 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
             </div>
           </div>
 
-          {/* Public Monitors & 90-Day Uptime Bars */}
+          {/* Active Incidents prioritized before components */}
+          {activeIncidents.length > 0 && (
+            <div className="card" style={{ borderColor: 'var(--rose-border)' }}>
+              <p className="card-title" style={{ color: 'var(--rose-text)' }}>
+                Active Incidents
+              </p>
+              <div className="timeline">
+                {activeIncidents.map((inc) => (
+                  <div key={inc.id} className="timeline-item">
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className={`badge ${incidentStatusBadge(inc.status)}`}>
+                          {inc.status}
+                        </span>
+                        <span className={`badge ${severityBadge(inc.severity)}`}>
+                          {inc.severity}
+                        </span>
+                        <strong>{inc.root_cause || 'Service Incident'}</strong>
+                      </div>
+                      <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        Opened {formatTimestamp(inc.opened_at)}
+                      </span>
+                    </div>
+
+                    {inc.updates.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {inc.updates.map((upd) => (
+                          <div key={upd.id} style={{ fontSize: 13 }}>
+                            <span
+                              className="mono"
+                              style={{ fontSize: 11, color: 'var(--text-muted)', marginRight: 8 }}
+                            >
+                              {formatTimestamp(upd.created_at)}
+                            </span>
+                            <span>{upd.message}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Public Monitors & Responsive Tap-to-Inspect Uptime Bars */}
           <div className="card">
-            <p className="card-title">Monitors — 90-Day Uptime</p>
+            <p className="card-title">Monitors — {daysWindow}-Day Uptime</p>
             {data.monitors.length === 0 ? (
               <div className="empty-state">No public monitors published for this organization.</div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {data.monitors.map((mon) => {
-                  const recentDays = mon.days.slice(-TOTAL_DAYS);
-                  const padCount = Math.max(0, TOTAL_DAYS - recentDays.length);
+                  const recentDays = mon.days.slice(-daysWindow);
+                  const padCount = Math.max(0, daysWindow - recentDays.length);
                   const slots: Array<PublicRollupDay | null> = [
                     ...Array.from({ length: padCount }, () => null),
                     ...recentDays,
                   ];
+                  const inspectedDay = selectedDayByMonitor[mon.id];
 
                   return (
                     <div
@@ -252,7 +372,7 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
                           gap: 8,
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <strong>{mon.name}</strong>
                           <span className="badge badge-zinc">{mon.environment}</span>
                           <span className={`badge ${monitorStatusBadge(mon.status)}`}>
@@ -260,24 +380,32 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
                           </span>
                         </div>
                         <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                          90d uptime: <strong>{computeOverallUptime(mon.days)}</strong>
+                          {daysWindow}d uptime: <strong>{computeOverallUptime(recentDays)}</strong>
                         </div>
                       </div>
 
                       <div
-                        className="uptime-bars"
+                        className={`uptime-bars${daysWindow === 30 ? ' days-30' : ''}`}
                         role="list"
-                        aria-label={`${mon.name} 90-day uptime bars`}
+                        aria-label={`${mon.name} ${daysWindow}-day uptime bars`}
                       >
                         {slots.map((day, idx) => {
                           const tip = dayTooltip(day);
+                          const isSelected = Boolean(day && inspectedDay?.day === day.day);
                           return (
-                            <div
+                            <button
                               key={day ? day.day : `empty-${idx}`}
+                              type="button"
                               role="listitem"
-                              className={`uptime-bar ${dayBarClass(day)}`}
+                              className={`uptime-bar ${dayBarClass(day)}${isSelected ? ' selected' : ''}`}
                               title={tip}
                               aria-label={tip}
+                              onClick={() =>
+                                setSelectedDayByMonitor((prev) => ({
+                                  ...prev,
+                                  [mon.id]: isSelected ? null : day,
+                                }))
+                              }
                             />
                           );
                         })}
@@ -292,8 +420,14 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
                           color: 'var(--text-muted)',
                         }}
                       >
-                        <span>90 days ago</span>
-                        <span>Today</span>
+                        <span>{daysWindow} days ago</span>
+                        {inspectedDay ? (
+                          <span style={{ color: 'var(--text-primary)' }}>
+                            {dayTooltip(inspectedDay)}
+                          </span>
+                        ) : (
+                          <span>Tap a bar to inspect · Today</span>
+                        )}
                       </div>
                     </div>
                   );
@@ -302,14 +436,16 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
             )}
           </div>
 
-          {/* Public Incidents & Timeline */}
+          {/* Past Public Incidents */}
           <div className="card">
             <p className="card-title">Recent Public Incidents</p>
-            {data.incidents.length === 0 ? (
+            {pastIncidents.length === 0 && activeIncidents.length === 0 ? (
               <div className="empty-state">No recent public incidents.</div>
+            ) : pastIncidents.length === 0 ? (
+              <div className="empty-state">No resolved incidents in the recent history.</div>
             ) : (
               <div className="timeline">
-                {data.incidents.map((inc) => (
+                {pastIncidents.map((inc) => (
                   <div key={inc.id} className="timeline-item">
                     <div
                       style={{
@@ -321,7 +457,7 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
                         marginBottom: 8,
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span className={`badge ${incidentStatusBadge(inc.status)}`}>
                           {inc.status}
                         </span>
@@ -337,16 +473,7 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
                     </div>
 
                     {inc.updates.length > 0 && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 6,
-                          paddingLeft: 12,
-                          borderLeft: '2px solid var(--border-default)',
-                          marginTop: 8,
-                        }}
-                      >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         {inc.updates.map((upd) => (
                           <div key={upd.id} style={{ fontSize: 13 }}>
                             <span
@@ -369,4 +496,24 @@ export function PublicStatusPage({ client, slug, onChangeSlug }: PublicStatusPag
       )}
     </section>
   );
+
+  if (standalone) {
+    return (
+      <div className="public-status-shell">
+        <div className="public-status-container">
+          {body}
+          <footer className="public-status-footer">
+            <span>Powered by RelayPulse</span>
+            {onSignInClick && (
+              <button type="button" className="btn btn-sm" onClick={onSignInClick}>
+                Sign in to Workspace
+              </button>
+            )}
+          </footer>
+        </div>
+      </div>
+    );
+  }
+
+  return body;
 }

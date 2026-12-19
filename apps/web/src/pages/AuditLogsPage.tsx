@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiClient, ApiRequestError } from '../api/client';
 import type { AuditLogView } from '../api/types';
+import { DetailDrawer } from '../components/DetailDrawer';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 interface AuditLogsPageProps {
   client: ApiClient;
@@ -56,10 +58,12 @@ function formatJson(value: unknown): string {
 }
 
 export function AuditLogsPage({ client, isConfigured = true }: AuditLogsPageProps) {
+  const isMobile = useIsMobile(768);
   const [actionFilter, setActionFilter] = useState<string>('all');
   const [resourceFilter, setResourceFilter] = useState<string>('all');
   const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
   const [selected, setSelected] = useState<AuditLogView | null>(null);
+  const [diffTab, setDiffTab] = useState<'before' | 'after'>('after');
 
   const currentCursor = cursorStack[cursorStack.length - 1];
 
@@ -96,7 +100,7 @@ export function AuditLogsPage({ client, isConfigured = true }: AuditLogsPageProp
 
       {!isConfigured && (
         <div className="empty-state">
-          Sign in and select an organization to inspect audit logs.
+          Sign in and select an organization (or enable Demo Mode) to inspect audit logs.
         </div>
       )}
 
@@ -142,142 +146,187 @@ export function AuditLogsPage({ client, isConfigured = true }: AuditLogsPageProp
             </div>
           </div>
 
-          {logsQuery.isLoading && <div className="empty-state">Loading audit logs…</div>}
+          {logsQuery.isLoading && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="skeleton" style={{ height: 34 }} />
+              <div className="skeleton" style={{ height: 34 }} />
+              <div className="skeleton" style={{ height: 34 }} />
+            </div>
+          )}
           {logsQuery.isError && <div className="alert-error">{formatError(logsQuery.error)}</div>}
 
           {!logsQuery.isLoading && !logsQuery.isError && (
-            <div className="split-layout">
-              <div>
-                {items.length === 0 ? (
-                  <div className="empty-state">No audit logs match the current filters.</div>
-                ) : (
-                  <>
-                    <div className="table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>Action</th>
-                            <th>Resource</th>
-                            <th className="hide-mobile">Actor</th>
-                            <th className="hide-mobile">Time</th>
-                            <th></th>
+            <>
+              {items.length === 0 ? (
+                <div className="empty-state">No audit logs match the current filters.</div>
+              ) : (
+                <>
+                  {!isMobile && (
+                  <div className="table-wrap desktop-only-table">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Action</th>
+                          <th>Resource</th>
+                          <th className="hide-mobile">Actor</th>
+                          <th className="hide-mobile">Time</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {items.map((entry) => (
+                          <tr
+                            key={entry.id}
+                            className={selected?.id === entry.id ? 'row-selected' : undefined}
+                          >
+                            <td>
+                              <span className="badge badge-sky">{entry.action}</span>
+                            </td>
+                            <td>
+                              <div className="mono" style={{ fontSize: 12 }}>
+                                {entry.resource_type}
+                              </div>
+                              <div
+                                className="mono cell-truncate"
+                                style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                              >
+                                {entry.resource_id}
+                              </div>
+                            </td>
+                            <td className="mono hide-mobile">
+                              <span className="badge badge-zinc">{entry.actor_type}</span>
+                            </td>
+                            <td className="mono hide-mobile" style={{ fontSize: 11.5 }}>
+                              {formatTimestamp(entry.created_at)}
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setSelected(entry)}
+                              >
+                                Inspect
+                              </button>
+                            </td>
                           </tr>
-                        </thead>
-                        <tbody>
-                          {items.map((entry) => (
-                            <tr
-                              key={entry.id}
-                              className={selected?.id === entry.id ? 'row-selected' : undefined}
-                            >
-                              <td>
-                                <span className="badge badge-sky">{entry.action}</span>
-                              </td>
-                              <td>
-                                <div className="mono" style={{ fontSize: 12 }}>
-                                  {entry.resource_type}
-                                </div>
-                                <div
-                                  className="mono cell-truncate"
-                                  style={{ fontSize: 11, color: 'var(--text-muted)' }}
-                                >
-                                  {entry.resource_id}
-                                </div>
-                              </td>
-                              <td className="mono hide-mobile">
-                                <span className="badge badge-zinc">{entry.actor_type}</span>
-                              </td>
-                              <td className="mono hide-mobile" style={{ fontSize: 11.5 }}>
-                                {formatTimestamp(entry.created_at)}
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  onClick={() => setSelected(entry)}
-                                >
-                                  Inspect
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  )}
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        marginTop: 12,
-                        gap: 8,
+                  {isMobile && (
+                  <div className="mobile-cards-list">
+                    {items.map((entry) => (
+                      <div key={entry.id} className="mobile-card">
+                        <div className="mobile-card-top">
+                          <span className="badge badge-sky">{entry.action}</span>
+                          <span className="badge badge-zinc">{entry.actor_type}</span>
+                        </div>
+                        <div className="mono" style={{ fontSize: 12 }}>
+                          {entry.resource_type}
+                        </div>
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                          {entry.resource_id}
+                        </div>
+                        <div className="mobile-card-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ flex: 1 }}
+                            onClick={() => setSelected(entry)}
+                          >
+                            Inspect
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  )}
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      marginTop: 12,
+                      gap: 8,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={cursorStack.length <= 1}
+                      onClick={() => setCursorStack((prev) => prev.slice(0, -1))}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!nextCursor}
+                      onClick={() => {
+                        if (nextCursor) setCursorStack((prev) => [...prev, nextCursor]);
                       }}
                     >
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={cursorStack.length <= 1}
-                        onClick={() => setCursorStack((prev) => prev.slice(0, -1))}
-                      >
-                        Previous
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={!nextCursor}
-                        onClick={() => {
-                          if (nextCursor) setCursorStack((prev) => [...prev, nextCursor]);
-                        }}
-                      >
-                        Next
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="card" style={{ background: 'var(--bg-elevated)' }}>
-                {!selected && (
-                  <div className="empty-state">
-                    Select an audit log entry to view before and after states.
+                      Next
+                    </button>
                   </div>
-                )}
-
-                {selected && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="badge badge-sky">{selected.action}</span>
-                        <code className="mono">{selected.resource_type}</code>
-                      </div>
-                      <div
-                        className="mono"
-                        style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}
-                      >
-                        ID: {selected.id} · Resource: {selected.resource_id}
-                        {selected.actor_id && ` · Actor: ${selected.actor_id} (${selected.actor_type})`}
-                      </div>
-                    </div>
-
-                    <div>
-                      <p className="card-title" style={{ marginBottom: 6 }}>
-                        Before State
-                      </p>
-                      <pre className="code-block">{formatJson(selected.before_state)}</pre>
-                    </div>
-
-                    <div>
-                      <p className="card-title" style={{ marginBottom: 6 }}>
-                        After State
-                      </p>
-                      <pre className="code-block">{formatJson(selected.after_state)}</pre>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+                </>
+              )}
+            </>
           )}
         </div>
       )}
+
+      <DetailDrawer
+        open={Boolean(selected)}
+        title={selected ? `${selected.action} · ${selected.resource_type}` : 'Audit Entry'}
+        badge={selected && <span className="badge badge-zinc">{selected.actor_type}</span>}
+        onClose={() => setSelected(null)}
+      >
+        {selected && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+              ID: {selected.id} · Resource: {selected.resource_id}
+              {selected.actor_id && ` · Actor: ${selected.actor_id}`}
+              <div>{formatTimestamp(selected.created_at)}</div>
+            </div>
+
+            <div className="segmented mobile-only-tabs" role="group" aria-label="Diff view">
+              <button
+                type="button"
+                aria-pressed={diffTab === 'before'}
+                onClick={() => setDiffTab('before')}
+              >
+                Before
+              </button>
+              <button
+                type="button"
+                aria-pressed={diffTab === 'after'}
+                onClick={() => setDiffTab('after')}
+              >
+                After
+              </button>
+            </div>
+
+            <div className="audit-diff-grid">
+              <div className={diffTab === 'after' ? 'hide-mobile' : undefined}>
+                <p className="card-title" style={{ marginBottom: 6 }}>
+                  Before State
+                </p>
+                <pre className="code-block">{formatJson(selected.before_state)}</pre>
+              </div>
+
+              <div className={diffTab === 'before' ? 'hide-mobile' : undefined}>
+                <p className="card-title" style={{ marginBottom: 6 }}>
+                  After State
+                </p>
+                <pre className="code-block">{formatJson(selected.after_state)}</pre>
+              </div>
+            </div>
+          </div>
+        )}
+      </DetailDrawer>
     </section>
   );
 }
