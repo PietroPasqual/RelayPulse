@@ -67,10 +67,13 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
   const queryClient = useQueryClient();
 
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [updateMessage, setUpdateMessage] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const currentCursor = cursorStack[cursorStack.length - 1];
 
   const monitorsQuery = useQuery({
     queryKey: ['monitors', 'lookup'],
@@ -86,10 +89,11 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
   );
 
   const incidentsQuery = useQuery({
-    queryKey: ['incidents', statusFilter],
+    queryKey: ['incidents', statusFilter, currentCursor],
     queryFn: () =>
       client.getIncidents({
         status: statusFilter === 'all' ? undefined : statusFilter,
+        cursor: currentCursor,
       }),
     enabled: isConfigured,
     refetchInterval: 30_000,
@@ -145,6 +149,7 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
   };
 
   const incidents = incidentsQuery.data?.items ?? [];
+  const nextCursor = incidentsQuery.data?.next_cursor ?? null;
   const detail = detailQuery.data;
 
   return (
@@ -161,7 +166,7 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
       {!isConfigured && (
         <div className="card" style={{ marginBottom: 16 }}>
           <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-            Configure your Org ID and Bearer Token in the connection bar above to inspect incidents.
+            Sign in and select an organization (or enable Demo Mode) to inspect incidents.
           </p>
         </div>
       )}
@@ -181,7 +186,10 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
                 id="incident-status-filter"
                 className="select"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setCursorStack([undefined]);
+                }}
               >
                 {STATUS_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -205,6 +213,7 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
               ) : incidents.length === 0 ? (
                 <div className="empty-state">No incidents found for the selected status.</div>
               ) : (
+                <>
                 <div className="table-wrap">
                   <table className="table">
                     <thead>
@@ -267,6 +276,29 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
                     </tbody>
                   </table>
                 </div>
+                {(cursorStack.length > 1 || nextCursor) && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={cursorStack.length <= 1}
+                      onClick={() => setCursorStack((prev) => prev.slice(0, -1))}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!nextCursor}
+                      onClick={() => {
+                        if (nextCursor) setCursorStack((prev) => [...prev, nextCursor]);
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+                </>
               )}
             </div>
 
@@ -332,7 +364,9 @@ export function IncidentsPage({ client, isConfigured = true }: IncidentsPageProp
                   >
                     <div>
                       <span style={{ color: 'var(--text-muted)' }}>Monitor: </span>
-                      <span className="mono">{detail.monitor_id}</span>
+                      <span title={detail.monitor_id} style={{ fontWeight: 500 }}>
+                        {monitorNames.get(detail.monitor_id) ?? detail.monitor_id}
+                      </span>
                     </div>
                     <div>
                       <span style={{ color: 'var(--text-muted)' }}>MTTR: </span>

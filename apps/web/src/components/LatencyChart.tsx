@@ -4,6 +4,7 @@ import type { MetricsBucket } from '../api/types';
 interface LatencyChartProps {
   series: MetricsBucket[];
   height?: number;
+  degradedThresholdMs?: number;
 }
 
 function formatBucketLabel(iso: string): string {
@@ -27,7 +28,7 @@ function formatPct(value: number | null): string {
   return `${value.toFixed(2)}%`;
 }
 
-export function LatencyChart({ series, height = 220 }: LatencyChartProps) {
+export function LatencyChart({ series, height = 220, degradedThresholdMs }: LatencyChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   if (!series || series.length === 0) {
@@ -103,6 +104,12 @@ export function LatencyChart({ series, height = 220 }: LatencyChartProps) {
   const activeBucket = series[activeIdx];
 
   const gridTicks = [0, 0.5, 1];
+  const showThresholdLine =
+    typeof degradedThresholdMs === 'number' &&
+    Number.isFinite(degradedThresholdMs) &&
+    degradedThresholdMs > 0 &&
+    degradedThresholdMs <= maxLatency;
+  const thresholdY = showThresholdLine ? yForLatency(degradedThresholdMs) : 0;
 
   return (
     <div data-testid="latency-chart">
@@ -220,6 +227,30 @@ export function LatencyChart({ series, height = 220 }: LatencyChartProps) {
             </g>
           );
         })}
+
+        {showThresholdLine && (
+          <g data-testid="latency-threshold-line">
+            <line
+              x1={padLeft}
+              y1={thresholdY}
+              x2={width - padRight}
+              y2={thresholdY}
+              stroke="#fb7185"
+              strokeWidth={1.25}
+              strokeDasharray="6 4"
+            />
+            <text
+              x={width - padRight}
+              y={Math.max(padTop + 10, thresholdY - 4)}
+              textAnchor="end"
+              fill="#fb7185"
+              fontSize="10"
+              fontFamily="var(--font-mono)"
+            >
+              {`Degraded: ${Math.round(degradedThresholdMs)}ms`}
+            </text>
+          </g>
+        )}
 
         {/* Uptime % bars */}
         {series.map((bucket, idx) => {

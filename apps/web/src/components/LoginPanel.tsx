@@ -33,6 +33,7 @@ export function LoginPanel({
   const [creatingOrg, setCreatingOrg] = useState(false);
   const [newOrgName, setNewOrgName] = useState('');
   const [orgBusy, setOrgBusy] = useState(false);
+  const [copiedUserId, setCopiedUserId] = useState(false);
 
   useEffect(() => {
     if (!supabase) return;
@@ -63,13 +64,13 @@ export function LoginPanel({
       if (mode === 'signup') {
         const { data, error } = await supabase.auth.signUp({ email, password });
         if (error) throw error;
-        if (!data.session) setMessage('Conta criada. Confirme o e-mail e depois entre.');
+        if (!data.session) setMessage('Account created. Confirm your email before signing in.');
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
       }
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Falha ao autenticar.');
+      setMessage(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
       setBusy(false);
     }
@@ -88,18 +89,46 @@ export function LoginPanel({
     }
   }
 
+  async function handleCopyUserId() {
+    if (!session?.user.id) return;
+    try {
+      await navigator.clipboard?.writeText(session.user.id);
+      setCopiedUserId(true);
+      window.setTimeout(() => setCopiedUserId(false), 2000);
+    } catch {
+      // Clipboard may be unavailable in non-HTTPS/test environments
+    }
+  }
+
   if (session) {
     return (
       <>
-        <div className="connection-bar" aria-label="Sessão">
+        <div className="connection-bar" aria-label="Session">
           <div className="connection-field">
-            <span className="label">Conectado como</span>
+            <span className="label">Signed in as</span>
             <span>{session.user.email}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+              <code
+                className="mono"
+                style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                title={session.user.id}
+              >
+                {session.user.id}
+              </code>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleCopyUserId()}
+                style={{ padding: '1px 6px', fontSize: 11 }}
+              >
+                {copiedUserId ? 'Copied!' : 'Copy User ID'}
+              </button>
+            </div>
           </div>
 
           {orgs.length > 0 && onSelectOrg && (
             <div className="connection-field">
-              <label htmlFor="session-org-select">Organização</label>
+              <label htmlFor="session-org-select">Organization</label>
               <select
                 id="session-org-select"
                 className="select"
@@ -124,11 +153,11 @@ export function LoginPanel({
                 onClick={() => setCreatingOrg(true)}
                 disabled={orgLoading}
               >
-                + Nova org
+                + New org
               </button>
             )}
             <button type="button" className="btn" onClick={() => void supabase?.auth.signOut()}>
-              Sair
+              Sign out
             </button>
           </div>
         </div>
@@ -137,26 +166,26 @@ export function LoginPanel({
           <form
             className="connection-bar"
             onSubmit={handleCreateOrgSubmit}
-            aria-label="Criar organização"
+            aria-label="Create organization"
           >
             <div className="connection-field">
-              <label htmlFor="new-org-name">Nome da nova organização</label>
+              <label htmlFor="new-org-name">New organization name</label>
               <input
                 id="new-org-name"
                 className="input"
                 type="text"
                 value={newOrgName}
                 onChange={(e) => setNewOrgName(e.target.value)}
-                placeholder="Ex.: Minha Equipe"
+                placeholder="e.g. My Team"
                 required
               />
             </div>
             <div className="connection-actions" style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
               <button type="submit" className="btn btn-primary" disabled={orgBusy || !newOrgName.trim()}>
-                {orgBusy ? 'Criando…' : 'Criar'}
+                {orgBusy ? 'Creating…' : 'Create'}
               </button>
               <button type="button" className="btn" onClick={() => setCreatingOrg(false)}>
-                Cancelar
+                Cancel
               </button>
             </div>
           </form>
@@ -175,7 +204,7 @@ export function LoginPanel({
               marginBottom: 12,
             }}
           >
-            <span>Erro ao carregar a organização: {orgError}</span>
+            <span>Failed to load organization: {orgError}</span>
             {onRetryOrgs && (
               <button
                 type="button"
@@ -183,7 +212,7 @@ export function LoginPanel({
                 onClick={onRetryOrgs}
                 disabled={orgLoading}
               >
-                {orgLoading ? 'Tentando…' : 'Tentar novamente'}
+                {orgLoading ? 'Retrying…' : 'Retry'}
               </button>
             )}
           </div>
@@ -193,9 +222,9 @@ export function LoginPanel({
   }
 
   return (
-    <form className="connection-bar" onSubmit={submit} aria-label="Entrar na conta">
+    <form className="connection-bar" onSubmit={submit} aria-label="Sign in">
       <div className="connection-field">
-        <label htmlFor="login-email">E-mail</label>
+        <label htmlFor="login-email">Email</label>
         <input
           id="login-email"
           className="input"
@@ -207,7 +236,7 @@ export function LoginPanel({
         />
       </div>
       <div className="connection-field">
-        <label htmlFor="login-password">Senha</label>
+        <label htmlFor="login-password">Password</label>
         <input
           id="login-password"
           className="input"
@@ -221,14 +250,14 @@ export function LoginPanel({
       </div>
       <div className="connection-actions">
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {mode === 'signup' ? 'Criar conta' : 'Entrar'}
+          {mode === 'signup' ? 'Create account' : 'Sign in'}
         </button>
         <button
           type="button"
           className="btn"
           onClick={() => setMode(mode === 'signup' ? 'signin' : 'signup')}
         >
-          {mode === 'signup' ? 'Já tenho conta' : 'Criar conta'}
+          {mode === 'signup' ? 'I already have an account' : 'Create account'}
         </button>
       </div>
       {message && <p role="status" className="login-message">{message}</p>}

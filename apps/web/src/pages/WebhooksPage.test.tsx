@@ -166,8 +166,9 @@ describe('WebhooksPage', () => {
       expect(patchWebhook).toHaveBeenCalledWith('wh-1', { status: 'active' });
     });
 
-    // Delete webhook
+    // Delete webhook (two-click confirmation)
     fireEvent.click(screen.getByRole('button', { name: /Delete https:\/\/hooks\.example\.com\/relay/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Delete https:\/\/hooks\.example\.com\/relay/i }));
     await waitFor(() => {
       expect(deleteWebhook).toHaveBeenCalledWith('wh-1');
     });

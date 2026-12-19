@@ -307,7 +307,7 @@ export interface PatchOrgInput {
   status_page_enabled?: boolean;
 }
 
-export type Role = 'owner' | 'admin' | 'editor' | 'viewer';
+export type Role = 'owner' | 'admin' | 'developer' | 'viewer';
 
 export interface OrgMemberView {
   user_id: string;

@@ -17,6 +17,8 @@ const ACTION_OPTIONS = [
   'ROLE_CHANGE',
   'MEMBER_REMOVE',
   'REVOKE',
+  'REPLAY',
+  'ROTATE_SECRET',
 ] as const;
 
 const RESOURCE_OPTIONS = [
@@ -24,6 +26,7 @@ const RESOURCE_OPTIONS = [
   'monitor',
   'incident',
   'webhook_endpoint',
+  'webhook_delivery',
   'api_key',
   'organization_member',
   'organization',

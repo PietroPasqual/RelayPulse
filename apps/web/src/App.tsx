@@ -188,10 +188,10 @@ export default function App() {
           ? settings.orgId
           : items[0]?.id;
         if (!orgId) {
-          const email = (await supabase?.auth.getUser())?.data.user?.email ?? 'minha';
+          const email = (await supabase?.auth.getUser())?.data.user?.email ?? 'my';
           const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
           const slug = `${base.slice(0, 24) || 'org'}-${Math.random().toString(36).slice(2, 8)}`;
-          const created = await api.createOrg('Minha organização', slug);
+          const created = await api.createOrg('My Organization', slug);
           nextOrgs = [created];
           orgId = created.id;
         }
@@ -199,15 +199,32 @@ export default function App() {
         setSettings((prev) => (prev.orgId === orgId ? prev : { ...prev, orgId }));
         setOrgError(null);
       } catch (err) {
-        console.error('Falha ao carregar organizações', err);
+        console.error('Failed to load organizations', err);
         const status = err instanceof ApiRequestError ? ` (HTTP ${err.status})` : '';
-        setOrgError(`${err instanceof Error ? err.message : 'Erro desconhecido'}${status}`);
+        setOrgError(`${err instanceof Error ? err.message : 'Unknown error'}${status}`);
       } finally {
         bootstrapOrgRef.current = false;
         setOrgLoading(false);
       }
     })();
   }, [settings.token, settings.orgId, settings.baseUrl, orgRetryNonce]);
+
+  const currentOrg = useMemo(
+    () => orgs.find((o) => o.id === settings.orgId) ?? null,
+    [orgs, settings.orgId],
+  );
+
+  // Sync the public status page slug with the active org unless the URL specified one.
+  useEffect(() => {
+    if (initialSlug) return;
+    if (settings.demoMode) {
+      setStatusSlug('acme');
+      return;
+    }
+    if (currentOrg?.slug) {
+      setStatusSlug(currentOrg.slug);
+    }
+  }, [initialSlug, settings.demoMode, currentOrg?.slug]);
 
   const handleRetryOrgs = useCallback(() => {
     setOrgError(null);
@@ -216,14 +233,11 @@ export default function App() {
 
   const handleSelectOrg = useCallback(
     (nextOrgId: string) => {
-      if (!nextOrgId) return;
-      setSettings((prev) => {
-        if (prev.orgId === nextOrgId) return prev;
-        queryClient.clear();
-        return { ...prev, orgId: nextOrgId };
-      });
+      if (!nextOrgId || nextOrgId === settings.orgId) return;
+      queryClient.clear();
+      setSettings((prev) => (prev.orgId === nextOrgId ? prev : { ...prev, orgId: nextOrgId }));
     },
-    [queryClient],
+    [queryClient, settings.orgId],
   );
 
   const handleCreateOrg = useCallback(
@@ -239,7 +253,7 @@ export default function App() {
         setSettings((prev) => ({ ...prev, orgId: created.id }));
       } catch (err) {
         const status = err instanceof ApiRequestError ? ` (HTTP ${err.status})` : '';
-        setOrgError(`${err instanceof Error ? err.message : 'Erro ao criar organização'}${status}`);
+        setOrgError(`${err instanceof Error ? err.message : 'Failed to create organization'}${status}`);
         throw err;
       }
     },
@@ -295,10 +309,14 @@ export default function App() {
           <OrgSettingsPage
             client={client}
             isConfigured={isConfigured}
-            currentOrg={orgs.find((o) => o.id === settings.orgId) ?? null}
+            currentOrg={currentOrg}
             onOrgUpdated={(updated) =>
               setOrgs((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)))
             }
+            onOpenStatusPage={(slug) => {
+              setStatusSlug(slug);
+              setActiveTab('status');
+            }}
           />
         )}
 
