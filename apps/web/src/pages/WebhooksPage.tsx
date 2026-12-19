@@ -5,6 +5,7 @@ import {
   Copy,
   KeyRound,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -17,8 +18,10 @@ import type {
   CreateWebhookInput,
   DeliveryStatus,
   Env,
+  PatchWebhookInput,
   WebhookEndpointView,
 } from '../api/types';
+import { ConfirmButton } from '../components/ConfirmButton';
 
 interface WebhooksPageProps {
   client: ApiClient;
@@ -113,8 +116,9 @@ interface SecretRevealState {
 export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps) {
   const queryClient = useQueryClient();
 
-  // Endpoint create form state
+  // Endpoint create/edit form state
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [editingWebhookId, setEditingWebhookId] = useState<string | null>(null);
   const [url, setUrl] = useState('');
   const [environment, setEnvironment] = useState<Env>('production');
   const [subscribedEvents, setSubscribedEvents] = useState<string[]>([
@@ -132,7 +136,12 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
   // Delivery Inspector state
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [eventTypeFilter, setEventTypeFilter] = useState<string>('all');
+  const [deliveryCursorStack, setDeliveryCursorStack] = useState<Array<string | undefined>>([
+    undefined,
+  ]);
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
+
+  const currentDeliveryCursor = deliveryCursorStack[deliveryCursorStack.length - 1];
 
   const webhooksQuery = useQuery({
     queryKey: ['webhooks'],
@@ -142,11 +151,12 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
   });
 
   const deliveriesQuery = useQuery({
-    queryKey: ['deliveries', statusFilter, eventTypeFilter],
+    queryKey: ['deliveries', statusFilter, eventTypeFilter, currentDeliveryCursor],
     queryFn: () =>
       client.getDeliveries({
         status: statusFilter === 'all' ? undefined : statusFilter,
         event_type: eventTypeFilter === 'all' ? undefined : eventTypeFilter,
+        cursor: currentDeliveryCursor,
       }),
     enabled: isConfigured,
     refetchInterval: 30_000,
@@ -156,6 +166,10 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
     queryKey: ['delivery', selectedDeliveryId],
     queryFn: () => client.getDelivery(selectedDeliveryId!),
     enabled: isConfigured && Boolean(selectedDeliveryId),
+    refetchInterval: (query) => {
+      const st = query.state.data?.status;
+      return st === 'pending' || st === 'processing' || st === 'retrying' ? 3000 : false;
+    },
   });
 
   const createWebhookMutation = useMutation({
@@ -169,6 +183,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
       });
       setCopiedSecret(false);
       setUrl('');
+      setEditingWebhookId(null);
       setShowCreateForm(false);
       void queryClient.invalidateQueries({ queryKey: ['webhooks'] });
     },
@@ -176,10 +191,15 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
   });
 
   const patchWebhookMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'active' | 'paused' }) =>
-      client.patchWebhook(id, { status }),
+    mutationFn: ({ id, ...input }: { id: string } & PatchWebhookInput) =>
+      client.patchWebhook(id, input),
     onSuccess: () => {
       setActionError(null);
+      if (editingWebhookId) {
+        setEditingWebhookId(null);
+        setShowCreateForm(false);
+        setUrl('');
+      }
       void queryClient.invalidateQueries({ queryKey: ['webhooks'] });
     },
     onError: (err) => setActionError(formatError(err)),
@@ -251,14 +271,31 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
     );
   }
 
+  function startEditWebhook(ep: WebhookEndpointView) {
+    setEditingWebhookId(ep.id);
+    setUrl(ep.url);
+    setEnvironment(ep.environment as Env);
+    setSubscribedEvents(ep.subscribed_events);
+    setShowCreateForm(true);
+    setActionError(null);
+  }
+
   function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
     if (!url.trim() || subscribedEvents.length === 0) return;
-    createWebhookMutation.mutate({
-      environment,
-      url: url.trim(),
-      subscribed_events: subscribedEvents,
-    });
+    if (editingWebhookId) {
+      patchWebhookMutation.mutate({
+        id: editingWebhookId,
+        url: url.trim(),
+        subscribed_events: subscribedEvents,
+      });
+    } else {
+      createWebhookMutation.mutate({
+        environment,
+        url: url.trim(),
+        subscribed_events: subscribedEvents,
+      });
+    }
   }
 
   async function handleCopySecret() {
@@ -273,6 +310,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
 
   const webhooks = webhooksQuery.data?.items ?? [];
   const deliveries = deliveriesQuery.data?.items ?? [];
+  const nextDeliveryCursor = deliveriesQuery.data?.next_cursor ?? null;
   const deliveryDetail = deliveryDetailQuery.data ?? null;
 
   return (
@@ -288,7 +326,10 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setShowCreateForm((prev) => !prev)}
+            onClick={() => {
+              setEditingWebhookId(null);
+              setShowCreateForm((prev) => !prev);
+            }}
           >
             {showCreateForm ? <X size={15} /> : <Plus size={15} />}
             {showCreateForm ? 'Cancel' : 'New Webhook'}
@@ -298,8 +339,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
 
       {!isConfigured && (
         <div className="empty-state">
-          Set an <strong>Org ID</strong> and <strong>Bearer Token</strong> in the connection bar
-          above to manage webhooks and inspect deliveries.
+          Sign in and select an organization (or enable Demo Mode) to manage webhooks and inspect deliveries.
         </div>
       )}
 
@@ -385,7 +425,9 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
 
           {showCreateForm && (
             <form className="card" onSubmit={handleCreateSubmit} aria-label="Create Webhook Form">
-              <p className="card-title">Create Webhook Endpoint</p>
+              <p className="card-title">
+                {editingWebhookId ? 'Edit Webhook Endpoint' : 'Create Webhook Endpoint'}
+              </p>
               <div className="form-grid">
                 <div className="field" style={{ gridColumn: 'span 2' }}>
                   <label htmlFor="webhook-url">Endpoint URL</label>
@@ -405,6 +447,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                     id="webhook-env"
                     className="select"
                     value={environment}
+                    disabled={Boolean(editingWebhookId)}
                     onChange={(e) => setEnvironment(e.target.value as Env)}
                   >
                     {ENV_OPTIONS.map((env) => (
@@ -438,11 +481,18 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                   className="btn btn-primary"
                   disabled={
                     createWebhookMutation.isPending ||
+                    patchWebhookMutation.isPending ||
                     !url.trim() ||
                     subscribedEvents.length === 0
                   }
                 >
-                  {createWebhookMutation.isPending ? 'Creating…' : 'Create Endpoint'}
+                  {editingWebhookId
+                    ? patchWebhookMutation.isPending
+                      ? 'Saving…'
+                      : 'Save Changes'
+                    : createWebhookMutation.isPending
+                      ? 'Creating…'
+                      : 'Create Endpoint'}
                 </button>
               </div>
             </form>
@@ -543,14 +593,20 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-sm btn-danger"
-                                onClick={() => deleteWebhookMutation.mutate(ep.id)}
+                                className="btn btn-sm"
+                                onClick={() => startEditWebhook(ep)}
+                              >
+                                <Pencil size={12} />
+                                Edit
+                              </button>
+                              <ConfirmButton
                                 disabled={deleteWebhookMutation.isPending}
-                                aria-label={`Delete ${ep.url}`}
+                                onConfirm={() => deleteWebhookMutation.mutate(ep.id)}
+                                ariaLabel={`Delete ${ep.url}`}
                               >
                                 <Trash2 size={12} />
                                 Delete
-                              </button>
+                              </ConfirmButton>
                             </div>
                           </td>
                         </tr>
@@ -592,7 +648,10 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                   id="delivery-status-filter"
                   className="select"
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setDeliveryCursorStack([undefined]);
+                  }}
                 >
                   {DELIVERY_STATUS_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -608,7 +667,10 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                   id="delivery-event-filter"
                   className="select"
                   value={eventTypeFilter}
-                  onChange={(e) => setEventTypeFilter(e.target.value)}
+                  onChange={(e) => {
+                    setEventTypeFilter(e.target.value);
+                    setDeliveryCursorStack([undefined]);
+                  }}
                 >
                   <option value="all">All events</option>
                   {EVENT_TYPES.map((evt) => (
@@ -633,6 +695,7 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                       No deliveries match the current filters.
                     </div>
                   ) : (
+                    <>
                     <div className="table-wrap">
                       <table className="table">
                         <thead>
@@ -697,6 +760,31 @@ export function WebhooksPage({ client, isConfigured = true }: WebhooksPageProps)
                         </tbody>
                       </table>
                     </div>
+                    {(deliveryCursorStack.length > 1 || nextDeliveryCursor) && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={deliveryCursorStack.length <= 1}
+                          onClick={() => setDeliveryCursorStack((prev) => prev.slice(0, -1))}
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={!nextDeliveryCursor}
+                          onClick={() => {
+                            if (nextDeliveryCursor) {
+                              setDeliveryCursorStack((prev) => [...prev, nextDeliveryCursor]);
+                            }
+                          }}
+                        >
+                          Next
+                        </button>
+                      </div>
+                    )}
+                    </>
                   )}
                 </div>
 

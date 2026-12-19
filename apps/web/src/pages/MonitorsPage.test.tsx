@@ -127,6 +127,7 @@ describe('MonitorsPage', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Delete Checkout API/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Delete Checkout API/i }));
     await waitFor(() => {
       expect(deleteMonitor).toHaveBeenCalledWith('mon-1');
     });

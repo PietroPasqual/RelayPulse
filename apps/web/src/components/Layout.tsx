@@ -127,7 +127,7 @@ export function Layout({
               aria-expanded={showAdvanced}
             >
               <Settings2 size={13} aria-hidden="true" />
-              {showAdvanced ? 'Ocultar configuração avançada / Demo' : 'Configuração avançada / Demo'}
+              {showAdvanced ? 'Hide Advanced / Demo' : 'Advanced / Demo'}
             </button>
           </div>
         )}

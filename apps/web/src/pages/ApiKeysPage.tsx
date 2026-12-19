@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Plus, Trash2, X } from 'lucide-react';
 import { ApiClient, ApiRequestError } from '../api/client';
 import type { CreateApiKeyInput, Env } from '../api/types';
+import { ConfirmButton } from '../components/ConfirmButton';
 
 interface ApiKeysPageProps {
   client: ApiClient;
@@ -289,16 +290,14 @@ export function ApiKeysPage({ client, isConfigured = true }: ApiKeysPageProps) {
                             </span>
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
+                            <ConfirmButton
                               disabled={isRevoked || revokeMutation.isPending}
-                              onClick={() => revokeMutation.mutate(k.id)}
-                              aria-label={`Revoke ${k.name}`}
+                              onConfirm={() => revokeMutation.mutate(k.id)}
+                              ariaLabel={`Revoke ${k.name}`}
                             >
                               <Trash2 size={12} />
                               Revoke
-                            </button>
+                            </ConfirmButton>
                           </td>
                         </tr>
                       );

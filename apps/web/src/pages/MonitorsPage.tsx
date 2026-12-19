@@ -1,8 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BarChart3, Pause, Play, Plus, Trash2, X } from 'lucide-react';
+import { BarChart3, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import { ApiClient, ApiRequestError } from '../api/client';
-import type { CreateMonitorInput, Env, MetricsWindow, MonitorView } from '../api/types';
+import type {
+  CreateMonitorInput,
+  Env,
+  MetricsWindow,
+  MonitorView,
+  PatchMonitorInput,
+} from '../api/types';
+import { ConfirmButton } from '../components/ConfirmButton';
 import { LatencyChart } from '../components/LatencyChart';
 
 interface MonitorsPageProps {
@@ -96,33 +103,97 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
 
   const [envFilter, setEnvFilter] = useState<'all' | Env>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
   const [selectedMonitorId, setSelectedMonitorId] = useState<string | null>(null);
   const [metricsWindow, setMetricsWindow] = useState<MetricsWindow>('24h');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [editingMonitorId, setEditingMonitorId] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
-  // Create form state
+  // Create/edit form state
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [environment, setEnvironment] = useState<Env>('production');
   const [method, setMethod] = useState('GET');
   const [intervalSec, setIntervalSec] = useState('60');
   const [degradedMs, setDegradedMs] = useState('1500');
+  const [timeoutMs, setTimeoutMs] = useState('');
+  const [expectedStatusMin, setExpectedStatusMin] = useState('');
+  const [expectedStatusMax, setExpectedStatusMax] = useState('');
+  const [expectBodyContains, setExpectBodyContains] = useState('');
+  const [expectJsonPointer, setExpectJsonPointer] = useState('');
+  const [expectJsonValue, setExpectJsonValue] = useState('');
+  const [requestBody, setRequestBody] = useState('');
+  const [failureThreshold, setFailureThreshold] = useState('');
+  const [recoveryThreshold, setRecoveryThreshold] = useState('');
+  const [degradedThreshold, setDegradedThreshold] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [headers, setHeaders] = useState<HeaderPair[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const currentCursor = cursorStack[cursorStack.length - 1];
+
+  const resetForm = () => {
+    setEditingMonitorId(null);
+    setName('');
+    setUrl('');
+    setEnvironment('production');
+    setMethod('GET');
+    setIntervalSec('60');
+    setDegradedMs('1500');
+    setTimeoutMs('');
+    setExpectedStatusMin('');
+    setExpectedStatusMax('');
+    setExpectBodyContains('');
+    setExpectJsonPointer('');
+    setExpectJsonValue('');
+    setRequestBody('');
+    setFailureThreshold('');
+    setRecoveryThreshold('');
+    setDegradedThreshold('');
+    setIsPublic(true);
+    setHeaders([]);
+    setShowAdvanced(false);
+  };
+
+  const startEditMonitor = (m: MonitorView) => {
+    setEditingMonitorId(m.id);
+    setName(m.name);
+    setUrl(m.url);
+    setEnvironment(m.environment as Env);
+    setMethod(m.method);
+    setIntervalSec(String(m.interval_sec));
+    setDegradedMs(String(m.degraded_ms));
+    setTimeoutMs(String(m.timeout_ms));
+    setExpectedStatusMin(String(m.expected_status_min));
+    setExpectedStatusMax(String(m.expected_status_max));
+    setExpectBodyContains(m.expect_body_contains ?? '');
+    setExpectJsonPointer(m.expect_json_pointer ?? '');
+    setExpectJsonValue(m.expect_json_value ?? '');
+    setRequestBody(m.body ?? '');
+    setFailureThreshold(String(m.failure_threshold));
+    setRecoveryThreshold(String(m.recovery_threshold));
+    setDegradedThreshold(String(m.degraded_threshold));
+    setIsPublic(m.is_public);
+    setHeaders([]);
+    setShowCreateForm(true);
+    setActionError(null);
+  };
+
   const monitorsQuery = useQuery({
-    queryKey: ['monitors', envFilter, statusFilter],
+    queryKey: ['monitors', envFilter, statusFilter, currentCursor],
     queryFn: () =>
       client.getMonitors({
         env: envFilter === 'all' ? undefined : envFilter,
         status: statusFilter === 'all' ? undefined : statusFilter,
+        cursor: currentCursor,
       }),
     enabled: isConfigured,
     refetchInterval: 30_000,
   });
 
   const monitors = monitorsQuery.data?.items ?? [];
+  const nextCursor = monitorsQuery.data?.next_cursor ?? null;
   const selectedMonitor = monitors.find((m) => m.id === selectedMonitorId) ?? null;
 
   const metricsQuery = useQuery({
@@ -136,14 +207,7 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
     mutationFn: (input: CreateMonitorInput) => client.createMonitor(input),
     onSuccess: (created) => {
       setActionError(null);
-      setName('');
-      setUrl('');
-      setEnvironment('production');
-      setMethod('GET');
-      setIntervalSec('60');
-      setDegradedMs('1500');
-      setIsPublic(true);
-      setHeaders([]);
+      resetForm();
       setShowCreateForm(false);
       setSelectedMonitorId(created.id);
       void queryClient.invalidateQueries({ queryKey: ['monitors'] });
@@ -154,10 +218,14 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
   });
 
   const patchMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'paused' | 'active' }) =>
-      client.patchMonitor(id, { status }),
+    mutationFn: ({ id, ...input }: { id: string } & PatchMonitorInput) =>
+      client.patchMonitor(id, input),
     onSuccess: () => {
       setActionError(null);
+      if (editingMonitorId) {
+        resetForm();
+        setShowCreateForm(false);
+      }
       void queryClient.invalidateQueries({ queryKey: ['monitors'] });
     },
     onError: (err) => {
@@ -179,6 +247,13 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
     },
   });
 
+  const optionalNum = (raw: string): number | undefined => {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : undefined;
+  };
+
   const handleCreateSubmit = (e: FormEvent) => {
     e.preventDefault();
     setActionError(null);
@@ -191,18 +266,41 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
       }
     }
 
-    const input: CreateMonitorInput = {
+    const common = {
       name: name.trim(),
       url: url.trim(),
-      environment,
       method,
       interval_sec: Number(intervalSec) || 60,
       degraded_ms: Number(degradedMs) || 1500,
       is_public: isPublic,
+      ...(optionalNum(timeoutMs) !== undefined ? { timeout_ms: optionalNum(timeoutMs) } : {}),
+      ...(optionalNum(expectedStatusMin) !== undefined
+        ? { expected_status_min: optionalNum(expectedStatusMin) }
+        : {}),
+      ...(optionalNum(expectedStatusMax) !== undefined
+        ? { expected_status_max: optionalNum(expectedStatusMax) }
+        : {}),
+      ...(expectBodyContains.trim() ? { expect_body_contains: expectBodyContains.trim() } : {}),
+      ...(expectJsonPointer.trim() ? { expect_json_pointer: expectJsonPointer.trim() } : {}),
+      ...(expectJsonValue.trim() ? { expect_json_value: expectJsonValue.trim() } : {}),
+      ...(requestBody.trim() ? { body: requestBody } : {}),
+      ...(optionalNum(failureThreshold) !== undefined
+        ? { failure_threshold: optionalNum(failureThreshold) }
+        : {}),
+      ...(optionalNum(recoveryThreshold) !== undefined
+        ? { recovery_threshold: optionalNum(recoveryThreshold) }
+        : {}),
+      ...(optionalNum(degradedThreshold) !== undefined
+        ? { degraded_threshold: optionalNum(degradedThreshold) }
+        : {}),
       ...(Object.keys(headerMap).length > 0 ? { headers: headerMap } : {}),
     };
 
-    createMutation.mutate(input);
+    if (editingMonitorId) {
+      patchMutation.mutate({ id: editingMonitorId, ...common });
+    } else {
+      createMutation.mutate({ ...common, environment });
+    }
   };
 
   const togglePause = (monitor: MonitorView) => {
@@ -219,23 +317,31 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
             HTTP uptime checks, latency percentiles, and SLA metrics.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => {
-            setActionError(null);
-            setShowCreateForm((v) => !v);
-          }}
-        >
-          {showCreateForm ? <X size={15} /> : <Plus size={15} />}
-          {showCreateForm ? 'Cancel' : 'New Monitor'}
-        </button>
+        {isConfigured && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setActionError(null);
+              if (showCreateForm) {
+                resetForm();
+                setShowCreateForm(false);
+              } else {
+                resetForm();
+                setShowCreateForm(true);
+              }
+            }}
+          >
+            {showCreateForm ? <X size={15} /> : <Plus size={15} />}
+            {showCreateForm ? 'Cancel' : 'New Monitor'}
+          </button>
+        )}
       </div>
 
       {!isConfigured && (
         <div className="card" style={{ marginBottom: 16 }}>
           <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-            Configure your Org ID and Bearer Token in the connection bar above to inspect and manage monitors.
+            Sign in and select an organization (or enable Demo Mode) to inspect and manage monitors.
           </p>
         </div>
       )}
@@ -248,7 +354,7 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
 
       {showCreateForm && (
         <form className="card" onSubmit={handleCreateSubmit} style={{ marginBottom: 20 }}>
-          <h2 className="card-title">Create Monitor</h2>
+          <h2 className="card-title">{editingMonitorId ? 'Edit Monitor' : 'Create Monitor'}</h2>
           <div className="form-grid">
             <div className="field">
               <label htmlFor="mon-name">Name</label>
@@ -282,6 +388,7 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                 id="mon-env"
                 className="select"
                 value={environment}
+                disabled={Boolean(editingMonitorId)}
                 onChange={(e) => setEnvironment(e.target.value as Env)}
               >
                 <option value="production">production</option>
@@ -400,13 +507,153 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
             ))}
           </div>
 
+          <div style={{ marginTop: 14 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-expanded={showAdvanced}
+              onClick={() => setShowAdvanced((v) => !v)}
+            >
+              {showAdvanced ? 'Hide Advanced settings' : 'Advanced settings'}
+            </button>
+
+            {showAdvanced && (
+              <div className="form-grid" style={{ marginTop: 12 }}>
+                <div className="field">
+                  <label htmlFor="mon-timeout">Timeout (ms)</label>
+                  <input
+                    id="mon-timeout"
+                    className="input"
+                    type="number"
+                    min={500}
+                    placeholder="5000"
+                    value={timeoutMs}
+                    onChange={(e) => setTimeoutMs(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-status-min">Expected Status Min</label>
+                  <input
+                    id="mon-status-min"
+                    className="input"
+                    type="number"
+                    min={100}
+                    max={599}
+                    placeholder="200"
+                    value={expectedStatusMin}
+                    onChange={(e) => setExpectedStatusMin(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-status-max">Expected Status Max</label>
+                  <input
+                    id="mon-status-max"
+                    className="input"
+                    type="number"
+                    min={100}
+                    max={599}
+                    placeholder="299"
+                    value={expectedStatusMax}
+                    onChange={(e) => setExpectedStatusMax(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-failure-threshold">Failure Threshold</label>
+                  <input
+                    id="mon-failure-threshold"
+                    className="input"
+                    type="number"
+                    min={1}
+                    placeholder="2"
+                    value={failureThreshold}
+                    onChange={(e) => setFailureThreshold(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-recovery-threshold">Recovery Threshold</label>
+                  <input
+                    id="mon-recovery-threshold"
+                    className="input"
+                    type="number"
+                    min={1}
+                    placeholder="2"
+                    value={recoveryThreshold}
+                    onChange={(e) => setRecoveryThreshold(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-degraded-threshold">Degraded Threshold (checks)</label>
+                  <input
+                    id="mon-degraded-threshold"
+                    className="input"
+                    type="number"
+                    min={1}
+                    placeholder="2"
+                    value={degradedThreshold}
+                    onChange={(e) => setDegradedThreshold(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-expect-body">Expect Body Contains</label>
+                  <input
+                    id="mon-expect-body"
+                    className="input"
+                    type="text"
+                    placeholder="ok"
+                    value={expectBodyContains}
+                    onChange={(e) => setExpectBodyContains(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-expect-json-ptr">Expect JSON Pointer</label>
+                  <input
+                    id="mon-expect-json-ptr"
+                    className="input"
+                    type="text"
+                    placeholder="/status"
+                    value={expectJsonPointer}
+                    onChange={(e) => setExpectJsonPointer(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="mon-expect-json-val">Expect JSON Value</label>
+                  <input
+                    id="mon-expect-json-val"
+                    className="input"
+                    type="text"
+                    placeholder="healthy"
+                    value={expectJsonValue}
+                    onChange={(e) => setExpectJsonValue(e.target.value)}
+                  />
+                </div>
+                <div className="field" style={{ gridColumn: '1 / -1' }}>
+                  <label htmlFor="mon-body">Request Body (optional)</label>
+                  <textarea
+                    id="mon-body"
+                    className="input"
+                    rows={3}
+                    placeholder='{"ping":true}'
+                    value={requestBody}
+                    onChange={(e) => setRequestBody(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={createMutation.isPending}
+              disabled={createMutation.isPending || patchMutation.isPending}
             >
-              {createMutation.isPending ? 'Creating…' : 'Create Monitor'}
+              {editingMonitorId
+                ? patchMutation.isPending
+                  ? 'Saving…'
+                  : 'Save Changes'
+                : createMutation.isPending
+                  ? 'Creating…'
+                  : 'Create Monitor'}
             </button>
           </div>
         </form>
@@ -421,7 +668,10 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                 id="filter-env"
                 className="select"
                 value={envFilter}
-                onChange={(e) => setEnvFilter(e.target.value as 'all' | Env)}
+                onChange={(e) => {
+                  setEnvFilter(e.target.value as 'all' | Env);
+                  setCursorStack([undefined]);
+                }}
               >
                 {ENV_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -437,7 +687,10 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                 id="filter-status"
                 className="select"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setCursorStack([undefined]);
+                }}
               >
                 {STATUS_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -554,14 +807,20 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                             </button>
                             <button
                               type="button"
-                              className="btn btn-sm btn-danger"
+                              className="btn btn-sm"
+                              onClick={() => startEditMonitor(m)}
+                            >
+                              <Pencil size={13} />
+                              Edit
+                            </button>
+                            <ConfirmButton
                               disabled={deleteMutation.isPending}
-                              onClick={() => deleteMutation.mutate(m.id)}
-                              aria-label={`Delete ${m.name}`}
+                              onConfirm={() => deleteMutation.mutate(m.id)}
+                              ariaLabel={`Delete ${m.name}`}
                             >
                               <Trash2 size={13} />
                               Delete
-                            </button>
+                            </ConfirmButton>
                           </div>
                         </td>
                       </tr>
@@ -570,6 +829,28 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                 </tbody>
               </table>
             </div>
+            {(cursorStack.length > 1 || nextCursor) && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 20, gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={cursorStack.length <= 1}
+                  onClick={() => setCursorStack((prev) => prev.slice(0, -1))}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={!nextCursor}
+                  onClick={() => {
+                    if (nextCursor) setCursorStack((prev) => [...prev, nextCursor]);
+                  }}
+                >
+                  Next
+                </button>
+              </div>
+            )}
             </>
           )}
 
@@ -647,7 +928,10 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                     </div>
                   </div>
 
-                  <LatencyChart series={metricsQuery.data.series} />
+                  <LatencyChart
+                    series={metricsQuery.data.series}
+                    degradedThresholdMs={selectedMonitor?.degraded_ms}
+                  />
                 </>
               )}
             </div>

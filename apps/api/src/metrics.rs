@@ -224,7 +224,8 @@ async fn query_rollup_metrics(
             FROM check_results, today_utc \
             WHERE organization_id = $1 \
               AND monitor_id = $2 \
-              AND (checked_at AT TIME ZONE 'UTC')::date = today_utc.d \
+              AND checked_at >= (today_utc.d::timestamp AT TIME ZONE 'UTC') \
+              AND checked_at < ((today_utc.d + 1)::timestamp AT TIME ZONE 'UTC') \
               AND NOT EXISTS (SELECT 1 FROM rollup_days r WHERE r.day = today_utc.d) \
             GROUP BY today_utc.d \
             HAVING COUNT(*) FILTER (WHERE status <> 'blocked_ssrf') > 0 \

@@ -1,17 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { ApiClient, ApiRequestError } from '../api/client';
 import type { OrgSummary, Role } from '../api/types';
+import { ConfirmButton } from '../components/ConfirmButton';
 
 interface OrgSettingsPageProps {
   client: ApiClient;
   isConfigured?: boolean;
   currentOrg?: OrgSummary | null;
   onOrgUpdated?: (org: OrgSummary) => void;
+  onOpenStatusPage?: (slug: string) => void;
 }
 
-const ROLE_OPTIONS: Role[] = ['owner', 'admin', 'editor', 'viewer'];
+const ROLE_OPTIONS: Role[] = ['owner', 'admin', 'developer', 'viewer'];
 
 function formatError(err: unknown): string {
   if (err instanceof ApiRequestError) {
@@ -26,6 +28,7 @@ export function OrgSettingsPage({
   isConfigured = true,
   currentOrg = null,
   onOrgUpdated,
+  onOpenStatusPage,
 }: OrgSettingsPageProps) {
   const queryClient = useQueryClient();
   const [orgName, setOrgName] = useState(currentOrg?.name ?? '');
@@ -116,6 +119,21 @@ export function OrgSettingsPage({
             Update organization settings, public status page visibility, and member roles.
           </p>
         </div>
+        {isConfigured && currentOrg?.slug && (
+          <a
+            href={`#/status/${encodeURIComponent(currentOrg.slug)}`}
+            className="btn"
+            onClick={(e) => {
+              if (onOpenStatusPage) {
+                e.preventDefault();
+                onOpenStatusPage(currentOrg.slug);
+              }
+            }}
+          >
+            <ExternalLink size={14} />
+            Open Public Status Page
+          </a>
+        )}
       </div>
 
       {!isConfigured && (
@@ -268,16 +286,14 @@ export function OrgSettingsPage({
                         </td>
                         <td className="mono hide-mobile">{m.invited_by ?? '—'}</td>
                         <td>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
+                          <ConfirmButton
                             disabled={removeMemberMutation.isPending}
-                            onClick={() => removeMemberMutation.mutate(m.user_id)}
-                            aria-label={`Remove ${m.user_id}`}
+                            onConfirm={() => removeMemberMutation.mutate(m.user_id)}
+                            ariaLabel={`Remove ${m.user_id}`}
                           >
                             <Trash2 size={12} />
                             Remove
-                          </button>
+                          </ConfirmButton>
                         </td>
                       </tr>
                     ))}
