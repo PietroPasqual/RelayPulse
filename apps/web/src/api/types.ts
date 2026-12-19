@@ -4,7 +4,7 @@ export type MonitorStatus = 'active' | 'degraded' | 'down' | 'paused';
 export type IncidentStatus = 'open' | 'acknowledged' | 'resolved';
 export type IncidentSeverity = 'minor' | 'major' | 'critical';
 export type WebhookStatus = 'active' | 'paused' | 'auto_disabled';
-export type DeliveryStatus = 'pending' | 'delivering' | 'delivered' | 'retrying' | 'dead_letter';
+export type DeliveryStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
 export type MetricsWindow = '24h' | '7d' | '30d' | '90d';
 export type ChaosMode = 'healthy' | 'flaky' | 'slow' | 'down';
 
@@ -282,7 +282,7 @@ export interface PublicIncident {
 
 export interface PublicStatusView {
   organization: PublicOrganization;
-  overall_status: 'operational' | 'degraded' | 'major_outage' | string;
+  overall_status: 'operational' | 'partial_degradation' | 'degraded' | 'major_outage' | string;
   monitors: PublicMonitor[];
   incidents: PublicIncident[];
 }

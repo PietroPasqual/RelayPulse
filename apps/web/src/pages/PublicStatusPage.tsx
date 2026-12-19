@@ -24,6 +24,7 @@ function globalBannerConfig(overallStatus: string): {
         className: 'status-banner-operational',
         Icon: CheckCircle2,
       };
+    case 'partial_degradation':
     case 'degraded':
       return {
         label: 'Partial Degradation',

@@ -151,4 +151,16 @@ describe('PublicStatusPage', () => {
       expect(onChangeSlug).toHaveBeenCalledWith('beta');
     });
   });
+
+  test('renders Partial Degradation banner for backend partial_degradation status', async () => {
+    const getPublicStatus = vi.fn().mockResolvedValue({
+      ...SAMPLE_PUBLIC_STATUS,
+      overall_status: 'partial_degradation',
+    });
+    const mockClient = { getPublicStatus } as unknown as ApiClient;
+
+    renderWithQuery(<PublicStatusPage client={mockClient} slug="acme" />);
+
+    expect(await screen.findByText('Partial Degradation')).toBeInTheDocument();
+  });
 });

@@ -244,4 +244,39 @@ describe('WebhooksPage', () => {
       await screen.findByText(/Bulk replay enqueued 4 dead-letter deliveries/i),
     ).toBeInTheDocument();
   });
+
+  test('filters deliveries by processing status and renders processing badge', async () => {
+    const processingDelivery: DeliveryView = {
+      ...SAMPLE_DELIVERY,
+      id: 'del-proc-1',
+      status: 'processing',
+    };
+    const getWebhooks = vi.fn().mockResolvedValue({
+      items: [SAMPLE_WEBHOOK],
+      next_cursor: null,
+    });
+    const getDeliveries = vi.fn().mockResolvedValue({
+      items: [processingDelivery],
+      next_cursor: null,
+    });
+    const mockClient = {
+      getWebhooks,
+      getDeliveries,
+    } as unknown as ApiClient;
+
+    renderWithQuery(<WebhooksPage client={mockClient} />);
+
+    const statusSelect = await screen.findByLabelText('Status');
+    fireEvent.change(statusSelect, { target: { value: 'processing' } });
+
+    await waitFor(() => {
+      expect(getDeliveries).toHaveBeenCalledWith({
+        status: 'processing',
+        event_type: undefined,
+      });
+    });
+
+    const badge = await screen.findByText('processing', { selector: 'span.badge' });
+    expect(badge).toHaveClass('badge-sky');
+  });
 });

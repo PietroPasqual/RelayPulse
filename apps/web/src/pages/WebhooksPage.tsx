@@ -40,7 +40,7 @@ const ENV_OPTIONS: Env[] = ['production', 'staging', 'development'];
 const DELIVERY_STATUS_OPTIONS: Array<{ value: 'all' | DeliveryStatus; label: string }> = [
   { value: 'all', label: 'All statuses' },
   { value: 'pending', label: 'pending' },
-  { value: 'delivering', label: 'delivering' },
+  { value: 'processing', label: 'processing' },
   { value: 'delivered', label: 'delivered' },
   { value: 'retrying', label: 'retrying' },
   { value: 'dead_letter', label: 'dead_letter' },
@@ -67,7 +67,7 @@ function deliveryStatusBadge(status: string): string {
     case 'dead_letter':
       return 'badge-rose';
     case 'pending':
-    case 'delivering':
+    case 'processing':
       return 'badge-sky';
     default:
       return 'badge-zinc';
