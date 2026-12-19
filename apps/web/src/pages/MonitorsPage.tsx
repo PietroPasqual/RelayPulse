@@ -33,6 +33,29 @@ const STATUS_OPTIONS = [
 
 const WINDOWS: MetricsWindow[] = ['24h', '7d', '30d', '90d'];
 
+function relativeTime(iso: string | null): string {
+  if (!iso) return 'never';
+  const diffSec = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  if (diffSec < 60) return 'just now';
+  const min = Math.round(diffSec / 60);
+  if (min < 60) return `${min} min ago`;
+  const hours = Math.round(min / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.round(hours / 24)} d ago`;
+}
+
+function summarizeMonitors(items: MonitorView[]) {
+  const counts = { up: 0, degraded: 0, down: 0, pending: 0, paused: 0 };
+  let lastChecked: string | null = null;
+  for (const m of items) {
+    if (m.status in counts) counts[m.status as keyof typeof counts] += 1;
+    if (m.last_checked_at && (!lastChecked || m.last_checked_at > lastChecked)) {
+      lastChecked = m.last_checked_at;
+    }
+  }
+  return { total: items.length, counts, lastChecked };
+}
+
 function statusBadgeClass(status: string): string {
   switch (status) {
     case 'up':
@@ -438,6 +461,28 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
               No monitors match the current filters. Create a monitor to start checking endpoints.
             </div>
           ) : (
+            <>
+            <div className="card" style={{ marginBottom: 16, display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+              {(() => {
+                const sum = summarizeMonitors(monitors);
+                return (
+                  <>
+                    <div>
+                      <strong>{sum.total}</strong> monitors
+                    </div>
+                    <div className="badge badge-emerald">{sum.counts.up} up</div>
+                    <div className="badge badge-amber">{sum.counts.degraded} degraded</div>
+                    <div className="badge badge-rose">{sum.counts.down} down</div>
+                    <div className="badge badge-sky">{sum.counts.pending} pending</div>
+                    <div className="badge badge-zinc">{sum.counts.paused} paused</div>
+                    <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+                      Last check: {relativeTime(sum.lastChecked)}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+
             <div className="table-wrap" style={{ marginBottom: 20 }}>
               <table className="table">
                 <thead>
@@ -471,6 +516,12 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                         <td className="mono hide-mobile">{m.interval_sec}s</td>
                         <td>
                           <span className={`badge ${statusBadgeClass(m.status)}`}>{m.status}</span>
+                          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                            checked {relativeTime(m.last_checked_at)}
+                            {m.status === 'down' && m.consecutive_failures > 0
+                              ? ` · ${m.consecutive_failures} failures in a row`
+                              : ''}
+                          </div>
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -519,6 +570,7 @@ export function MonitorsPage({ client, isConfigured = true }: MonitorsPageProps)
                 </tbody>
               </table>
             </div>
+            </>
           )}
 
           {selectedMonitorId && (
