@@ -301,3 +301,53 @@ export interface OrgSummary {
   created_at: string;
   role?: string;
 }
+
+export interface PatchOrgInput {
+  name?: string;
+  status_page_enabled?: boolean;
+}
+
+export type Role = 'owner' | 'admin' | 'editor' | 'viewer';
+
+export interface OrgMemberView {
+  user_id: string;
+  role: Role | string;
+  invited_by: string | null;
+}
+
+export interface ApiKeyView {
+  id: string;
+  organization_id: string;
+  environment: Env | string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  created_by: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface CreateApiKeyInput {
+  name: string;
+  environment: Env;
+  scopes?: string[];
+}
+
+export interface CreateApiKeyResponse extends ApiKeyView {
+  key: string;
+}
+
+export interface AuditLogView {
+  id: number;
+  organization_id: string;
+  actor_id: string | null;
+  actor_type: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  ip_address: string | null;
+  before_state: unknown;
+  after_state: unknown;
+  created_at: string;
+}

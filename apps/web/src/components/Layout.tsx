@@ -4,13 +4,24 @@ import {
   AlertTriangle,
   FlaskConical,
   Globe,
+  KeyRound,
   Plug,
   Radio,
+  ScrollText,
   Settings2,
+  Users,
   Webhook,
 } from 'lucide-react';
 
-export type NavTab = 'monitors' | 'incidents' | 'webhooks' | 'chaos' | 'status';
+export type NavTab =
+  | 'monitors'
+  | 'incidents'
+  | 'webhooks'
+  | 'api-keys'
+  | 'audit-logs'
+  | 'org-settings'
+  | 'chaos'
+  | 'status';
 
 export interface ConnectionSettings {
   baseUrl: string;
@@ -32,6 +43,9 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Activity }> = [
   { id: 'monitors', label: 'Monitors', icon: Activity },
   { id: 'incidents', label: 'Incidents', icon: AlertTriangle },
   { id: 'webhooks', label: 'Webhooks & Inspector', icon: Webhook },
+  { id: 'api-keys', label: 'API Keys', icon: KeyRound },
+  { id: 'audit-logs', label: 'Audit Logs', icon: ScrollText },
+  { id: 'org-settings', label: 'Organization', icon: Users },
   { id: 'chaos', label: 'Chaos Demo', icon: FlaskConical },
   { id: 'status', label: 'Status Page', icon: Globe },
 ];

@@ -1269,4 +1269,59 @@ export class DemoApiClient {
     }
     return { status: 500, latencyMs: 9, body: { mode: 'down' } };
   }
+
+  async patchOrg(input: { name?: string; status_page_enabled?: boolean }) {
+    return {
+      id: 'demo-org',
+      name: input.name ?? 'Acme Corp (Demo)',
+      slug: 'acme',
+      status_page_enabled: input.status_page_enabled ?? true,
+      created_at: new Date().toISOString(),
+      role: 'owner',
+    };
+  }
+
+  async getMembers() {
+    return { items: [], next_cursor: null };
+  }
+
+  async addMember(input: { user_id: string; role: string }) {
+    return { user_id: input.user_id, role: input.role, invited_by: null };
+  }
+
+  async patchMemberRole(userId: string, role: string) {
+    return { user_id: userId, role, invited_by: null };
+  }
+
+  async removeMember(_userId: string) {
+    return undefined;
+  }
+
+  async getApiKeys() {
+    return { items: [] };
+  }
+
+  async createApiKey(input: { name: string; environment: string; scopes?: string[] }) {
+    return {
+      id: 'demo-key',
+      organization_id: 'demo-org',
+      environment: input.environment,
+      name: input.name,
+      key_prefix: 'rp_live_demo1234',
+      scopes: input.scopes ?? [],
+      created_by: null,
+      last_used_at: null,
+      revoked_at: null,
+      created_at: new Date().toISOString(),
+      key: 'rp_live_demo_only_not_real_secret',
+    };
+  }
+
+  async revokeApiKey(_keyId: string) {
+    return undefined;
+  }
+
+  async getAuditLogs() {
+    return { items: [], next_cursor: null };
+  }
 }

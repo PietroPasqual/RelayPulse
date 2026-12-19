@@ -1,8 +1,11 @@
 import type {
-  OrgSummary,
+  ApiKeyView,
+  AuditLogView,
   BulkReplayInput,
   BulkReplayResult,
   ChaosMode,
+  CreateApiKeyInput,
+  CreateApiKeyResponse,
   CreateMonitorInput,
   CreateWebhookInput,
   DeliveryDetailView,
@@ -14,8 +17,11 @@ import type {
   MetricsWindow,
   MonitorMetrics,
   MonitorView,
+  OrgMemberView,
+  OrgSummary,
   PaginatedResponse,
   PatchMonitorInput,
+  PatchOrgInput,
   PatchWebhookInput,
   ProblemError,
   PublicStatusView,
@@ -320,6 +326,80 @@ export class ApiClient {
       method: 'POST',
       body: JSON.stringify(input),
     });
+  }
+
+  // Organization & Members
+  patchOrg(input: PatchOrgInput): Promise<OrgSummary> {
+    const org = this.requireOrg();
+    return this.request(`/api/v1/orgs/${org}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getMembers(params?: {
+    cursor?: string;
+    limit?: number;
+  }): Promise<PaginatedResponse<OrgMemberView>> {
+    const org = this.requireOrg();
+    const qs = buildQuery(params ?? {});
+    return this.request(`/api/v1/orgs/${org}/members${qs}`);
+  }
+
+  addMember(input: { user_id: string; role: string }): Promise<OrgMemberView> {
+    const org = this.requireOrg();
+    return this.request(`/api/v1/orgs/${org}/members`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  patchMemberRole(userId: string, role: string): Promise<OrgMemberView> {
+    const org = this.requireOrg();
+    return this.request(`/api/v1/orgs/${org}/members/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    });
+  }
+
+  removeMember(userId: string): Promise<void> {
+    const org = this.requireOrg();
+    return this.request(`/api/v1/orgs/${org}/members/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // API Keys
+  getApiKeys(): Promise<{ items: ApiKeyView[] }> {
+    const org = this.requireOrg();
+    return this.request(`/api/v1/orgs/${org}/api-keys`);
+  }
+
+  createApiKey(input: CreateApiKeyInput): Promise<CreateApiKeyResponse> {
+    const org = this.requireOrg();
+    return this.request(`/api/v1/orgs/${org}/api-keys`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  revokeApiKey(keyId: string): Promise<void> {
+    const org = this.requireOrg();
+    return this.request(`/api/v1/orgs/${org}/api-keys/${encodeURIComponent(keyId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // Audit Logs
+  getAuditLogs(params?: {
+    action?: string;
+    resource_type?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<PaginatedResponse<AuditLogView>> {
+    const org = this.requireOrg();
+    const qs = buildQuery(params ?? {});
+    return this.request(`/api/v1/orgs/${org}/audit-logs${qs}`);
   }
 
   // Public Status Page

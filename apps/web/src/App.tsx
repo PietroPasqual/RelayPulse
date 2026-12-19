@@ -7,9 +7,12 @@ import type { OrgSummary } from './api/types';
 import { supabase } from './auth/supabase';
 import { LoginPanel } from './components/LoginPanel';
 import { Layout, type ConnectionSettings, type NavTab } from './components/Layout';
+import { ApiKeysPage } from './pages/ApiKeysPage';
+import { AuditLogsPage } from './pages/AuditLogsPage';
 import { ChaosPage } from './pages/ChaosPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { MonitorsPage } from './pages/MonitorsPage';
+import { OrgSettingsPage } from './pages/OrgSettingsPage';
 import { PublicStatusPage } from './pages/PublicStatusPage';
 import { WebhooksPage } from './pages/WebhooksPage';
 
@@ -278,6 +281,25 @@ export default function App() {
 
         {activeTab === 'webhooks' && (
           <WebhooksPage client={client} isConfigured={isConfigured} />
+        )}
+
+        {activeTab === 'api-keys' && (
+          <ApiKeysPage client={client} isConfigured={isConfigured} />
+        )}
+
+        {activeTab === 'audit-logs' && (
+          <AuditLogsPage client={client} isConfigured={isConfigured} />
+        )}
+
+        {activeTab === 'org-settings' && (
+          <OrgSettingsPage
+            client={client}
+            isConfigured={isConfigured}
+            currentOrg={orgs.find((o) => o.id === settings.orgId) ?? null}
+            onOrgUpdated={(updated) =>
+              setOrgs((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)))
+            }
+          />
         )}
 
         {activeTab === 'chaos' && (
