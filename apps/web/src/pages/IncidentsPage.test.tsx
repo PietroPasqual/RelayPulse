@@ -102,7 +102,7 @@ describe('IncidentsPage', () => {
     expect(screen.getByText('internal')).toBeInTheDocument();
     expect(screen.getByText('public')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Acknowledge/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Acknowledge$/i }));
     await waitFor(() => {
       expect(ackIncident).toHaveBeenCalledWith('inc-1');
     });
@@ -119,9 +119,7 @@ describe('IncidentsPage', () => {
       });
     });
 
-    fireEvent.change(screen.getByLabelText('Status'), {
-      target: { value: 'resolved' },
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Resolved' }));
     await waitFor(() => {
       expect(getIncidents).toHaveBeenCalledWith({ status: 'resolved' });
     });

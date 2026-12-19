@@ -7,6 +7,8 @@ interface LatencyChartProps {
   degradedThresholdMs?: number;
 }
 
+type ChartSeriesMode = 'both' | 'p95' | 'avg';
+
 function formatBucketLabel(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -30,6 +32,7 @@ function formatPct(value: number | null): string {
 
 export function LatencyChart({ series, height = 220, degradedThresholdMs }: LatencyChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [seriesMode, setSeriesMode] = useState<ChartSeriesMode>('both');
 
   if (!series || series.length === 0) {
     return (
@@ -48,7 +51,10 @@ export function LatencyChart({ series, height = 220, degradedThresholdMs }: Late
   const plotH = height - padTop - padBottom;
 
   const latencyValues = series
-    .flatMap((b) => [b.avg_latency_ms, b.p95_latency_ms])
+    .flatMap((b) => [
+      seriesMode !== 'p95' ? b.avg_latency_ms : null,
+      seriesMode !== 'avg' ? b.p95_latency_ms : null,
+    ])
     .filter((v): v is number => v !== null && Number.isFinite(v) && v >= 0);
 
   const maxLatency = Math.max(100, ...latencyValues, 1) * 1.1;
@@ -76,8 +82,8 @@ export function LatencyChart({ series, height = 220, degradedThresholdMs }: Late
     return pts;
   };
 
-  const avgPoints = buildPolylinePoints((b) => b.avg_latency_ms);
-  const p95Points = buildPolylinePoints((b) => b.p95_latency_ms);
+  const avgPoints = seriesMode === 'p95' ? [] : buildPolylinePoints((b) => b.avg_latency_ms);
+  const p95Points = seriesMode === 'avg' ? [] : buildPolylinePoints((b) => b.p95_latency_ms);
 
   const avgPath =
     avgPoints.length > 0
@@ -119,46 +125,33 @@ export function LatencyChart({ series, height = 220, degradedThresholdMs }: Late
           flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12,
+          gap: 10,
           marginBottom: 8,
           fontSize: 12,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--emerald-text)' }}>
-            <span
-              style={{
-                width: 10,
-                height: 2,
-                background: 'var(--emerald-text)',
-                display: 'inline-block',
-              }}
-            />
-            Avg Latency
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--amber-text)' }}>
-            <span
-              style={{
-                width: 10,
-                height: 2,
-                background: 'var(--amber-text)',
-                display: 'inline-block',
-              }}
-            />
-            P95 Latency
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--sky-text)' }}>
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: 2,
-                background: 'rgba(56, 189, 248, 0.35)',
-                display: 'inline-block',
-              }}
-            />
-            Uptime %
-          </span>
+        <div className="segmented" role="group" aria-label="Chart series">
+          <button
+            type="button"
+            aria-pressed={seriesMode === 'both'}
+            onClick={() => setSeriesMode('both')}
+          >
+            All
+          </button>
+          <button
+            type="button"
+            aria-pressed={seriesMode === 'p95'}
+            onClick={() => setSeriesMode('p95')}
+          >
+            P95
+          </button>
+          <button
+            type="button"
+            aria-pressed={seriesMode === 'avg'}
+            onClick={() => setSeriesMode('avg')}
+          >
+            Avg
+          </button>
         </div>
 
         <div
@@ -178,10 +171,6 @@ export function LatencyChart({ series, height = 220, degradedThresholdMs }: Late
           {' · '}
           <span style={{ color: 'var(--sky-text)' }}>
             uptime {formatPct(activeBucket.uptime_pct)}
-          </span>
-          {' '}
-          <span style={{ color: 'var(--text-muted)' }}>
-            ({activeBucket.successful_checks}/{activeBucket.total_checks})
           </span>
         </div>
       </div>
@@ -283,47 +272,41 @@ export function LatencyChart({ series, height = 220, degradedThresholdMs }: Late
             d={p95Path}
             fill="none"
             stroke="#fbbf24"
-            strokeWidth={1.75}
-            strokeDasharray="4 3"
+            strokeWidth={seriesMode === 'p95' ? 2.25 : 1.75}
+            strokeDasharray={seriesMode === 'p95' ? undefined : '4 3'}
           />
         )}
 
-        {avgPath && (
-          <path d={avgPath} fill="none" stroke="#34d399" strokeWidth={2.25} />
-        )}
+        {avgPath && <path d={avgPath} fill="none" stroke="#34d399" strokeWidth={2.25} />}
 
         {/* Interactive points */}
         {series.map((bucket, idx) => {
           const cx = xFor(idx);
-          const cy =
-            bucket.avg_latency_ms !== null && Number.isFinite(bucket.avg_latency_ms)
-              ? yForLatency(bucket.avg_latency_ms)
-              : padTop + plotH;
+          const val = seriesMode === 'p95' ? bucket.p95_latency_ms : bucket.avg_latency_ms;
+          const cy = val !== null && Number.isFinite(val) ? yForLatency(val) : padTop + plotH;
           const isActive = idx === activeIdx;
           return (
-            <g key={`pt-${bucket.bucket}-${idx}`}>
-              <circle
-                cx={cx}
-                cy={cy}
-                r={isActive ? 4.5 : 2.5}
-                fill={isActive ? '#34d399' : '#10b981'}
-                stroke="var(--bg-surface)"
-                strokeWidth={1.5}
-                tabIndex={0}
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onFocus={() => setHoveredIdx(idx)}
-                onMouseLeave={() => setHoveredIdx(null)}
-                style={{ cursor: 'pointer', outline: 'none' }}
-              >
-                <title>
-                  {`${formatBucketLabel(bucket.bucket)} | avg: ${formatMs(bucket.avg_latency_ms)} | p95: ${formatMs(bucket.p95_latency_ms)} | uptime: ${formatPct(bucket.uptime_pct)}`}
-                </title>
-              </circle>
-            </g>
+            <circle
+              key={`pt-${bucket.bucket}-${idx}`}
+              cx={cx}
+              cy={cy}
+              r={isActive ? 4.5 : 2.5}
+              fill={seriesMode === 'p95' ? '#fbbf24' : isActive ? '#34d399' : '#10b981'}
+              stroke="var(--bg-surface)"
+              strokeWidth={1.5}
+              tabIndex={0}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onFocus={() => setHoveredIdx(idx)}
+              onMouseLeave={() => setHoveredIdx(null)}
+              style={{ cursor: 'pointer', outline: 'none' }}
+            >
+              <title>
+                {`${formatBucketLabel(bucket.bucket)} | avg: ${formatMs(bucket.avg_latency_ms)} | p95: ${formatMs(bucket.p95_latency_ms)} | uptime: ${formatPct(bucket.uptime_pct)}`}
+              </title>
+            </circle>
           );
         })}
 
-        {/* X-axis start & end labels */}
         <text
           x={padLeft}
           y={height - 6}

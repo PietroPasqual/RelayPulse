@@ -121,7 +121,7 @@ describe('MonitorsPage', () => {
       expect(getMonitorMetrics).toHaveBeenCalledWith('mon-1', '7d');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Pause/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Pause$/i }));
     await waitFor(() => {
       expect(patchMonitor).toHaveBeenCalledWith('mon-1', { status: 'paused' });
     });

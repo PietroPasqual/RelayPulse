@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
 import { ApiClient, ApiRequestError } from './api/client';
 import { DemoApiClient } from './api/demoClient';
 import type { OrgSummary } from './api/types';
 import { supabase } from './auth/supabase';
+import { CommandPalette } from './components/CommandPalette';
 import { LoginPanel } from './components/LoginPanel';
 import { Layout, type ConnectionSettings, type NavTab } from './components/Layout';
+import { ToastProvider } from './components/ToastProvider';
 import { ApiKeysPage } from './pages/ApiKeysPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { ChaosPage } from './pages/ChaosPage';
@@ -17,6 +19,7 @@ import { PublicStatusPage } from './pages/PublicStatusPage';
 import { WebhooksPage } from './pages/WebhooksPage';
 
 const STORAGE_KEY = 'relaypulse.connection';
+const THEME_STORAGE_KEY = 'rp_theme';
 
 function isGitHubPagesHost(): boolean {
   return (
@@ -61,6 +64,16 @@ function loadSettings(): ConnectionSettings {
   }
 }
 
+function loadTheme(): 'dark' | 'light' {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // ignore
+  }
+  return 'dark';
+}
+
 function parseStatusSlug(pathname: string, hash = ''): string | null {
   const base = (import.meta.env.BASE_URL ?? '/').replace(/\/+$/, '');
   const stripped = base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
@@ -71,23 +84,48 @@ function parseStatusSlug(pathname: string, hash = ''): string | null {
   return hashMatch ? decodeURIComponent(hashMatch[1]) : null;
 }
 
-export default function App() {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            retry: false,
-            refetchOnWindowFocus: true,
-          },
-        },
-      }),
-  );
+interface WorkspaceShellProps {
+  queryClient: QueryClient;
+}
 
+function WorkspaceShell({ queryClient }: WorkspaceShellProps) {
   const initialSlug = parseStatusSlug(window.location.pathname, window.location.hash);
   const [activeTab, setActiveTab] = useState<NavTab>(initialSlug ? 'status' : 'monitors');
+  const [standaloneStatus, setStandaloneStatus] = useState<boolean>(Boolean(initialSlug));
   const [statusSlug, setStatusSlug] = useState<string>(initialSlug ?? 'acme');
   const [settings, setSettings] = useState<ConnectionSettings>(loadSettings);
+  const [theme, setTheme] = useState<'dark' | 'light'>(loadTheme);
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [externalMonitorId, setExternalMonitorId] = useState<string | null>(null);
+  const [externalCreateTrigger, setExternalCreateTrigger] = useState(0);
+  const [incidentInitialStatus, setIncidentInitialStatus] = useState<string>('all');
+  const [currentUser, setCurrentUser] = useState<{ id: string; email?: string | null } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdkOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (activeTab === 'status' && statusSlug.trim()) {
@@ -115,14 +153,14 @@ export default function App() {
       if (slug) {
         setStatusSlug(slug);
         setActiveTab('status');
+        setStandaloneStatus(true);
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Supabase session -> bearer token. Supabase refreshes the JWT itself, so every
-  // refresh lands here and keeps the API token current.
+  // Supabase session -> bearer token.
   const lastUserIdRef = useRef<string | null>(null);
   const bootstrapOrgRef = useRef(false);
   const lastOrgFetchKeyRef = useRef<string | null>(null);
@@ -130,11 +168,13 @@ export default function App() {
   const [orgLoading, setOrgLoading] = useState(false);
   const [orgRetryNonce, setOrgRetryNonce] = useState(0);
   const [orgError, setOrgError] = useState<string | null>(null);
+
   const onSessionChange = useCallback(
     (session: Session | null) => {
       if (!session) {
         lastUserIdRef.current = null;
         lastOrgFetchKeyRef.current = null;
+        setCurrentUser(null);
         setOrgs([]);
         setOrgError(null);
         queryClient.clear();
@@ -145,6 +185,8 @@ export default function App() {
         });
         return;
       }
+
+      setCurrentUser({ id: session.user.id, email: session.user.email });
 
       const switchedUser =
         lastUserIdRef.current !== null && lastUserIdRef.current !== session.user.id;
@@ -170,8 +212,6 @@ export default function App() {
     [queryClient],
   );
 
-  // With a token, load the user's organizations. If none is selected yet, pick
-  // the first one or create a personal org on first login.
   useEffect(() => {
     if (!supabase || !settings.token || bootstrapOrgRef.current) return;
     const fetchKey = `${settings.baseUrl}|${settings.token}|${orgRetryNonce}`;
@@ -184,12 +224,17 @@ export default function App() {
       try {
         const { items } = await api.listOrgs();
         let nextOrgs = items;
-        let orgId = settings.orgId && items.some((o) => o.id === settings.orgId)
-          ? settings.orgId
-          : items[0]?.id;
+        let orgId =
+          settings.orgId && items.some((o) => o.id === settings.orgId)
+            ? settings.orgId
+            : items[0]?.id;
         if (!orgId) {
           const email = (await supabase?.auth.getUser())?.data.user?.email ?? 'my';
-          const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+          const base = email
+            .split('@')[0]
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
           const slug = `${base.slice(0, 24) || 'org'}-${Math.random().toString(36).slice(2, 8)}`;
           const created = await api.createOrg('My Organization', slug);
           nextOrgs = [created];
@@ -214,7 +259,6 @@ export default function App() {
     [orgs, settings.orgId],
   );
 
-  // Sync the public status page slug with the active org unless the URL specified one.
   useEffect(() => {
     if (initialSlug) return;
     if (settings.demoMode) {
@@ -265,14 +309,56 @@ export default function App() {
   const client = (settings.demoMode ? demoClient : liveClient) as unknown as ApiClient;
   const isConfigured = Boolean(settings.demoMode || settings.orgId.trim());
 
+  const openIncidentsQuery = useQuery({
+    queryKey: ['incidents', 'open-count'],
+    queryFn: () => client.getIncidents({ status: 'open', limit: 100 }),
+    enabled: isConfigured && !standaloneStatus,
+    refetchInterval: 30_000,
+  });
+
+  const cmdkMonitorsQuery = useQuery({
+    queryKey: ['monitors', 'cmdk-lookup'],
+    queryFn: () => client.getMonitors({ limit: 100 }),
+    enabled: isConfigured && cmdkOpen,
+  });
+
+  const openIncidentsCount = openIncidentsQuery.data?.items?.length ?? 0;
+
+  if (standaloneStatus && activeTab === 'status') {
+    return (
+      <PublicStatusPage
+        client={client}
+        slug={statusSlug}
+        onChangeSlug={setStatusSlug}
+        standalone
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onSignInClick={() => {
+          setStandaloneStatus(false);
+          setActiveTab('monitors');
+        }}
+      />
+    );
+  }
+
   return (
-    <QueryClientProvider client={queryClient}>
+    <>
       <Layout
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          setStandaloneStatus(false);
+          setIncidentInitialStatus('all');
+          setActiveTab(tab);
+        }}
         settings={settings}
         onUpdateSettings={setSettings}
         hasAuthProvider={Boolean(supabase)}
+        orgs={orgs}
+        onSelectOrg={handleSelectOrg}
+        openIncidentsCount={openIncidentsCount}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenCommandPalette={() => setCmdkOpen(true)}
       >
         <LoginPanel
           onSessionChange={onSessionChange}
@@ -286,11 +372,27 @@ export default function App() {
         />
 
         {activeTab === 'monitors' && (
-          <MonitorsPage client={client} isConfigured={isConfigured} />
+          <MonitorsPage
+            client={client}
+            isConfigured={isConfigured}
+            openIncidentsCount={openIncidentsCount}
+            onOpenIncidents={() => {
+              setIncidentInitialStatus('open');
+              setActiveTab('incidents');
+            }}
+            externalSelectedMonitorId={externalMonitorId}
+            onClearExternalMonitor={() => setExternalMonitorId(null)}
+            externalCreateTrigger={externalCreateTrigger}
+          />
         )}
 
         {activeTab === 'incidents' && (
-          <IncidentsPage client={client} isConfigured={isConfigured} />
+          <IncidentsPage
+            key={incidentInitialStatus}
+            client={client}
+            isConfigured={isConfigured}
+            initialStatusFilter={incidentInitialStatus}
+          />
         )}
 
         {activeTab === 'webhooks' && (
@@ -310,12 +412,14 @@ export default function App() {
             client={client}
             isConfigured={isConfigured}
             currentOrg={currentOrg}
+            currentUser={currentUser}
             onOrgUpdated={(updated) =>
               setOrgs((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)))
             }
             onOpenStatusPage={(slug) => {
               setStatusSlug(slug);
               setActiveTab('status');
+              setStandaloneStatus(true);
             }}
           />
         )}
@@ -332,6 +436,56 @@ export default function App() {
           />
         )}
       </Layout>
+
+      <CommandPalette
+        open={cmdkOpen}
+        onClose={() => setCmdkOpen(false)}
+        onNavigate={(tab) => {
+          setStandaloneStatus(false);
+          setActiveTab(tab);
+        }}
+        onToggleTheme={toggleTheme}
+        onOpenCreateMonitor={() => {
+          setStandaloneStatus(false);
+          setActiveTab('monitors');
+          setExternalCreateTrigger((n) => n + 1);
+        }}
+        onOpenPublicStatus={() => {
+          setActiveTab('status');
+          setStandaloneStatus(true);
+        }}
+        onSelectMonitor={(id) => {
+          setStandaloneStatus(false);
+          setActiveTab('monitors');
+          setExternalMonitorId(id);
+        }}
+        onSelectOrg={handleSelectOrg}
+        monitors={cmdkMonitorsQuery.data?.items ?? []}
+        orgs={orgs}
+        theme={theme}
+      />
+    </>
+  );
+}
+
+export default function App() {
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: false,
+            refetchOnWindowFocus: true,
+          },
+        },
+      }),
+  );
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <WorkspaceShell queryClient={queryClient} />
+      </ToastProvider>
     </QueryClientProvider>
   );
 }

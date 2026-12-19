@@ -21,7 +21,7 @@ describe('App shell and navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Incidents' }));
     expect(screen.getByRole('heading', { name: 'Incidents' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Webhooks & Inspector' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Webhooks' }));
     expect(screen.getByRole('heading', { name: 'Webhooks & Inspector' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Chaos Demo' }));
